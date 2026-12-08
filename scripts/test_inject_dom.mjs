@@ -227,7 +227,8 @@ function createMockEnvironment(options = {}) {
         onSelectedPinStateChanged: [],
         onPinEditFormReady: [],
         onPinEditResult: [],
-        onGpsPinStatus: []
+        onGpsPinStatus: [],
+        onAccidentalEditDetected: []
     };
 
     class MockEvent {
@@ -693,7 +694,8 @@ function createMockEnvironment(options = {}) {
             onSelectedPinStateChanged(json) { bridgeCalls.onSelectedPinStateChanged.push(JSON.parse(json)); },
             onPinEditFormReady(json) { bridgeCalls.onPinEditFormReady.push(JSON.parse(json)); },
             onPinEditResult(json) { bridgeCalls.onPinEditResult.push(JSON.parse(json)); },
-            onGpsPinStatus(json) { bridgeCalls.onGpsPinStatus.push(JSON.parse(json)); }
+            onGpsPinStatus(json) { bridgeCalls.onGpsPinStatus.push(JSON.parse(json)); },
+            onAccidentalEditDetected(reason) { bridgeCalls.onAccidentalEditDetected.push(String(reason || '')); }
         },
         console: {
             info() {},
@@ -1208,6 +1210,318 @@ registerTest('7. !3d!4d 高精準座標優先序：優先回傳 !3d!4d 而非畫
         assert.equal(coords.lng, 17.012345, '必須優先採用 !4d 的真實圖釘經度');
         assert.equal(coords.isExactPin, true);
         assert.equal(coords.isCameraCenter, false);
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 8：Phase 18 編輯模式誤移偵測測試
+// ----------------------------------------------------------------------------
+registerTest('8. Phase 18 編輯模式誤移偵測：Undo 由 disabled 轉為 enabled 且非刻意編輯時觸發 onAccidentalEditDetected', async () => {
+    const env = createMockEnvironment({
+        href: 'https://www.google.com/maps/d/edit?mid=123'
+    });
+    try {
+        const { document, bridgeCalls } = env;
+        const undoBtn = document.createElement('div');
+        undoBtn.setAttribute('role', 'button');
+        undoBtn.setAttribute('aria-label', '復原');
+        undoBtn.setAttribute('aria-disabled', 'true');
+        undoBtn.className = 'goog-toolbar-button goog-toolbar-button-disabled';
+        undoBtn.setRect({ left: 10, top: 10, width: 32, height: 32 });
+        document.body.appendChild(undoBtn);
+
+        const helper = env.loadScript();
+        assert.equal(helper.isUndoButtonEnabled(), false, '初始 Undo 應為停用狀態');
+        assert.equal(bridgeCalls.onAccidentalEditDetected.length, 0, '初次載入絕不可誤觸發警示');
+
+        // 模擬使用者在編輯模式下誤拖動 POI，導致 Google 將 Undo 按鈕改為啟用
+        undoBtn.setAttribute('aria-disabled', 'false');
+        undoBtn.classList.remove('goog-toolbar-button-disabled');
+
+        const detected = helper.checkAccidentalEditAfterInteraction();
+        assert.equal(detected, true, '非刻意編輯視窗下 Undo 轉為可用應回傳 true');
+        assert.equal(bridgeCalls.onAccidentalEditDetected.length, 1, '應呼叫一次 AndroidBridge.onAccidentalEditDetected');
+        assert.equal(bridgeCalls.onAccidentalEditDetected[0], 'undo_became_available');
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 9：Phase 18 刻意編輯抑制測試
+// ----------------------------------------------------------------------------
+registerTest('9. Phase 18 刻意編輯抑制：markIntentionalEditAction / triggerUndo 視窗內不誤觸發誤移偵測', async () => {
+    const env = createMockEnvironment({
+        href: 'https://www.google.com/maps/d/edit?mid=123'
+    });
+    try {
+        const { document, bridgeCalls } = env;
+        const undoBtn = document.createElement('div');
+        undoBtn.setAttribute('role', 'button');
+        undoBtn.setAttribute('aria-label', 'Undo');
+        undoBtn.setAttribute('aria-disabled', 'true');
+        undoBtn.className = 'goog-toolbar-button goog-toolbar-button-disabled';
+        undoBtn.setRect({ left: 10, top: 10, width: 32, height: 32 });
+        document.body.appendChild(undoBtn);
+
+        const helper = env.loadScript();
+        assert.equal(helper.isUndoButtonEnabled(), false);
+
+        // 模擬主動呼叫刻意編輯視窗（例如 saveNativePinEdit / triggerUndo）
+        helper.markIntentionalEditAction(3500);
+
+        undoBtn.setAttribute('aria-disabled', 'false');
+        undoBtn.classList.remove('goog-toolbar-button-disabled');
+
+        const detected = helper.checkAccidentalEditAfterInteraction();
+        assert.equal(detected, false, '刻意編輯時間窗內不可觸發誤移偵測');
+        assert.equal(bridgeCalls.onAccidentalEditDetected.length, 0, '不可呼叫 AndroidBridge.onAccidentalEditDetected');
+        assert.equal(helper._state.lastUndoEnabledState, true, '應同步更新基線避免視窗結束後延遲誤報');
+
+        // 模擬刻意視窗過期後再次檢查（Undo 維持 true -> true），確認不會誤報
+        helper._state.intentionalEditUntil = Date.now() - 10;
+        const detectedLater = helper.checkAccidentalEditAfterInteraction();
+        assert.equal(detectedLater, false);
+        assert.equal(bridgeCalls.onAccidentalEditDetected.length, 0);
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 10：Phase 18 閱讀保護模式 (/viewer) 隔離與 POI 卡片擷取相容性測試
+// ----------------------------------------------------------------------------
+registerTest('10. Phase 18 閱讀模式 (/viewer) 相容性：不觸發編輯誤移偵測且 .gm-style-iw 正常擷取 POI 供原生卡顯示', async () => {
+    const env = createMockEnvironment({
+        href: 'https://www.google.com/maps/d/u/0/viewer?mid=123&ll=25.033,121.565&z=15'
+    });
+    try {
+        const { document, bridgeCalls } = env;
+        const undoBtn = document.createElement('div');
+        undoBtn.setAttribute('role', 'button');
+        undoBtn.setAttribute('aria-label', '復原');
+        undoBtn.setAttribute('aria-disabled', 'false');
+        undoBtn.setRect({ left: 10, top: 10, width: 32, height: 32 });
+        document.body.appendChild(undoBtn);
+
+        const iw = document.createElement('div');
+        iw.className = 'gm-style-iw';
+        iw.setRect({ left: 20, top: 40, width: 260, height: 140 });
+        const titleEl = document.createElement('h3');
+        titleEl.textContent = '台北 101 觀景台';
+        const placeLink = document.createElement('a');
+        placeLink.setAttribute('href', 'https://www.google.com/maps/place/Taipei+101/@25.033,121.564,16z/data=!3d25.033964!4d121.564468');
+        placeLink.textContent = '在 Google 地圖中檢視';
+        iw.appendChild(titleEl);
+        iw.appendChild(placeLink);
+        document.body.appendChild(iw);
+
+        const helper = env.loadScript();
+        assert.equal(helper.isMyMapsViewerPage(), true);
+        assert.equal(helper.isMyMapsEditPage(), false);
+        assert.equal(helper.checkAccidentalEditAfterInteraction(), false, '閱讀模式絕不可觸發編輯誤移警示');
+        assert.equal(bridgeCalls.onAccidentalEditDetected.length, 0);
+
+        const pinState = helper.extractSelectedPinUiState();
+        assert.equal(pinState.visible, true, '閱讀模式下 .gm-style-iw 必須能正常擷取 POI 資訊');
+        assert.equal(pinState.title, '台北 101 觀景台');
+        assert.equal(pinState.lat, 25.033964);
+        assert.equal(pinState.lng, 121.564468);
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 11：Phase 18 閱讀模式 (/viewer) 圖層面板 (#legendPanel / 滿版側欄) 預設收合且重掃不反彈、可正常開關
+// ----------------------------------------------------------------------------
+registerTest('11. Phase 18 閱讀模式 (/viewer) 圖層抽屜：滿版 #legendPanel 預設收合且二次掃描不被解除，#featurecardPanel 可獨立擷取', async () => {
+    const env = createMockEnvironment({
+        viewportWidth: 360,
+        viewportHeight: 740,
+        href: 'https://www.google.com/maps/d/viewer?mid=123'
+    });
+    try {
+        const { document } = env;
+        const viewerRoot = document.createElement('div');
+        viewerRoot.id = 'viewer-root';
+        viewerRoot.setRect({ left: 0, top: 0, width: 360, height: 740 });
+
+        // 模擬 /maps/d/viewer 滿版 360px 左側圖層清單 (#legendPanel)
+        const legendPanel = document.createElement('div');
+        legendPanel.id = 'legendPanel';
+        legendPanel.className = 'HzV7m-b0t70b-haAclf i4ewOd-mU4ghb-haAclf';
+        legendPanel.style.position = 'absolute';
+        legendPanel.setRect({ left: 0, top: 0, width: 360, height: 740 });
+        const layerCheck = document.createElement('div');
+        layerCheck.setAttribute('role', 'checkbox');
+        layerCheck.textContent = '(未命名的圖層)';
+        legendPanel.appendChild(layerCheck);
+
+        // 模擬 /maps/d/viewer 的 POI 詳情卡 (#featurecardPanel)，初始 aria-hidden="true"
+        const featureCard = document.createElement('div');
+        featureCard.id = 'featurecardPanel';
+        featureCard.setAttribute('aria-hidden', 'true');
+        featureCard.setRect({ left: 0, top: 0, width: 360, height: 500 });
+        const fcTitle = document.createElement('h2');
+        fcTitle.textContent = 'Pier 91 郵輪港口';
+        const fcLink = document.createElement('a');
+        fcLink.setAttribute('href', 'https://www.google.com/maps/place/Pier+91/@47.63,-122.38,16z/data=!3d47.630512!4d-122.379811');
+        fcLink.textContent = '在 Google 地圖中檢視';
+        featureCard.appendChild(fcTitle);
+        featureCard.appendChild(fcLink);
+
+        const mapCanvas = document.createElement('div');
+        mapCanvas.id = 'map-canvas';
+        mapCanvas.setRect({ left: 0, top: 0, width: 360, height: 740 });
+
+        viewerRoot.appendChild(legendPanel);
+        viewerRoot.appendChild(featureCard);
+        viewerRoot.appendChild(mapCanvas);
+        document.body.appendChild(viewerRoot);
+
+        const helper = env.loadScript();
+        helper.syncFromAndroid({ mobileMode: true, drawerOpen: false, inspectMode: false });
+
+        assert.equal(document.body.classList.contains('mygmap-drawer-closed'), true, '剛進入閱讀模式時圖層抽屜必須預設收合');
+        assert.equal(legendPanel.getAttribute('data-mygmap-role'), 'layer-panel', '/viewer 的 #legendPanel 必須被標記為 layer-panel');
+        assert.notEqual(viewerRoot.getAttribute('data-mygmap-role'), 'layer-panel', '絕不可將含地圖的 viewerRoot 標記為 layer-panel');
+        assert.notEqual(featureCard.getAttribute('data-mygmap-role'), 'layer-panel', '絕不可將 #featurecardPanel 誤標為 layer-panel');
+
+        // 模擬瀏覽器 CSS 將收合中的 layer-panel 設為 visibility: hidden，確認二次 scanAndTagDom() 不會誤刪 data-mygmap-role！
+        legendPanel._computed.visibility = 'hidden';
+        helper.scanAndTagDom();
+        assert.equal(
+            legendPanel.getAttribute('data-mygmap-role'),
+            'layer-panel',
+            '抽屜收合 (visibility: hidden) 狀態下二次掃描絕不可誤刪 layer-panel 標記造成圖層反彈打開'
+        );
+
+        // 驗證可透過底部「圖層」切換展開與關閉
+        helper.toggleLayerDrawer();
+        assert.equal(document.body.classList.contains('mygmap-drawer-open'), true);
+        helper.toggleLayerDrawer();
+        assert.equal(document.body.classList.contains('mygmap-drawer-closed'), true);
+
+        // 驗證 #featurecardPanel 初始 aria-hidden="true" 不會誤彈原生卡；點選 POI 轉為 aria-hidden="false" 後正常擷取
+        assert.equal(helper.extractSelectedPinUiState().visible, false);
+        featureCard.setAttribute('aria-hidden', 'false');
+        const cardState = helper.extractSelectedPinUiState();
+        assert.equal(cardState.visible, true);
+        assert.equal(cardState.title, 'Pier 91 郵輪港口');
+        assert.equal(cardState.lat, 47.630512);
+        assert.equal(cardState.lng, -122.379811);
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 12：Phase 18 閱讀模式 (/viewer) 混淆無 ID 滿版側欄保底偵測測試
+// ----------------------------------------------------------------------------
+registerTest('12. Phase 18 閱讀模式 (/viewer) 無 #legendPanel ID 保底：從圖層 checkbox 往上精準標記滿版側欄且不誤傷地圖', async () => {
+    const env = createMockEnvironment({
+        viewportWidth: 390,
+        viewportHeight: 844,
+        href: 'https://www.google.com/maps/d/viewer?mid=456'
+    });
+    try {
+        const { document } = env;
+        const appRoot = document.createElement('div');
+        appRoot.setRect({ left: 0, top: 0, width: 390, height: 844 });
+
+        // 模擬無固定 ID、position: relative、寬度 390px (100vw) 的 /viewer 側欄（含紅頭與圖層勾選框）
+        const obfuscatedSidebar = document.createElement('div');
+        obfuscatedSidebar.className = 'obfuscated-viewer-sidebar';
+        obfuscatedSidebar.style.position = 'relative';
+        obfuscatedSidebar.setRect({ left: 0, top: 0, width: 390, height: 844 });
+
+        const redHeader = document.createElement('div');
+        redHeader.textContent = '2027阿拉斯加郵輪';
+        redHeader.setRect({ left: 0, top: 0, width: 390, height: 64 });
+        const layerRow = document.createElement('div');
+        const checkbox = document.createElement('div');
+        checkbox.setAttribute('role', 'checkbox');
+        checkbox.setRect({ left: 16, top: 140, width: 24, height: 24 });
+        layerRow.appendChild(checkbox);
+        obfuscatedSidebar.appendChild(redHeader);
+        obfuscatedSidebar.appendChild(layerRow);
+
+        const gmMap = document.createElement('div');
+        gmMap.className = 'gm-style';
+        gmMap.setRect({ left: 0, top: 0, width: 390, height: 844 });
+
+        appRoot.appendChild(obfuscatedSidebar);
+        appRoot.appendChild(gmMap);
+        document.body.appendChild(appRoot);
+
+        const helper = env.loadScript();
+        helper.syncFromAndroid({ mobileMode: true, drawerOpen: false, inspectMode: false });
+
+        assert.equal(obfuscatedSidebar.getAttribute('data-mygmap-role'), 'layer-panel', '無 ID 滿版 /viewer 側欄應被精準標記為 layer-panel');
+        assert.notEqual(appRoot.getAttribute('data-mygmap-role'), 'layer-panel', '含 .gm-style 的 appRoot 絕不可被標記為 layer-panel');
+        assert.equal(document.body.classList.contains('mygmap-drawer-closed'), true);
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 13：Phase 18 閱讀模式 (/viewer) 防止地圖尚未掛載前誤隱藏共用根容器（白屏回歸測試）
+// ----------------------------------------------------------------------------
+registerTest('13. Phase 18 閱讀模式 (/viewer) 非同步地圖掛載保護：.gm-style 尚未出現前絕不誤標共用根容器，掛載後強制滿版可見', async () => {
+    const env = createMockEnvironment({
+        viewportWidth: 360,
+        viewportHeight: 740,
+        href: 'https://www.google.com/maps/d/viewer?mid=789'
+    });
+    try {
+        const { document } = env;
+        const appRoot = document.createElement('div');
+        appRoot.id = 'viewer-app-root';
+        appRoot.setRect({ left: 0, top: 0, width: 360, height: 740 });
+
+        const legendPanel = document.createElement('div');
+        legendPanel.id = 'legendPanel';
+        legendPanel.setRect({ left: 0, top: 0, width: 360, height: 740 });
+        const cb = document.createElement('div');
+        cb.setAttribute('role', 'checkbox');
+        legendPanel.appendChild(cb);
+
+        // 模擬地圖容器在初次注入時尚未掛載 .gm-style / canvas（空 div）
+        const mapHolder = document.createElement('div');
+        mapHolder.className = 'viewer-map-holder';
+        mapHolder.setRect({ left: 0, top: 0, width: 360, height: 740 });
+
+        appRoot.appendChild(legendPanel);
+        appRoot.appendChild(mapHolder);
+        document.body.appendChild(appRoot);
+
+        // t = 0：地圖尚未掛載完成時執行注入
+        const helper = env.loadScript();
+        helper.syncFromAndroid({ mobileMode: true, drawerOpen: false, inspectMode: false });
+
+        assert.equal(document.body.classList.contains('mygmap-viewer-mode'), true, '閱讀模式必須掛載 mygmap-viewer-mode');
+        assert.equal(legendPanel.getAttribute('data-mygmap-role'), 'layer-panel', '#legendPanel 本身應被收合為 layer-panel');
+        assert.notEqual(
+            appRoot.getAttribute('data-mygmap-role'),
+            'layer-panel',
+            '地圖尚未掛載前，絕不可從 #legendPanel 往上爬升誤將共用 appRoot 標記為 layer-panel 導致整個頁面變白屏'
+        );
+
+        // t = 400ms：Google Maps JS 非同步掛載 .gm-style 進 mapHolder
+        const gmStyle = document.createElement('div');
+        gmStyle.className = 'gm-style';
+        gmStyle.setRect({ left: 0, top: 0, width: 360, height: 740 });
+        mapHolder.appendChild(gmStyle);
+
+        helper.scanAndTagDom();
+
+        assert.equal(mapHolder.getAttribute('data-mygmap-role'), 'map-canvas', '地圖掛載後應精準標記 mapHolder 為 map-canvas');
+        assert.equal(appRoot.getAttribute('data-mygmap-role'), 'map-canvas-ancestor', '地圖共用祖先鏈應標記為 map-canvas-ancestor 確保可見');
+        assert.equal(legendPanel.getAttribute('data-mygmap-role'), 'layer-panel', '#legendPanel 仍保持獨立 layer-panel');
     } finally {
         env.cleanup();
     }

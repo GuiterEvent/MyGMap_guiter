@@ -3,6 +3,7 @@ package com.guiterevent.mygmap
 import com.guiterevent.mygmap.webview.MyMapWebViewClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -236,5 +237,85 @@ class UserAgentStrategyTest {
                 fallbackUrl = MyMapWebViewClient.GOOGLE_SERVICE_LOGIN_URL
             )
         )
+    }
+
+    @Test
+    fun `isMyMapsEditUrl, isMyMapsViewerUrl and isMyMapsHomeListUrl classify My Maps URLs accurately`() {
+        assertTrue(MyMapWebViewClient.isMyMapsEditUrl("https://www.google.com/maps/d/edit?mid=1abcXYZ"))
+        assertTrue(MyMapWebViewClient.isMyMapsEditUrl("https://www.google.com/maps/d/u/0/edit?mid=1abcXYZ&hl=zh-TW"))
+        assertFalse(MyMapWebViewClient.isMyMapsEditUrl("https://www.google.com/maps/d/viewer?mid=1abcXYZ"))
+        assertFalse(MyMapWebViewClient.isMyMapsEditUrl("https://www.google.com/maps/d/edit"))
+        assertFalse(MyMapWebViewClient.isMyMapsEditUrl("https://www.google.com/maps/d/kml?mid=1abcXYZ"))
+        assertFalse(MyMapWebViewClient.isMyMapsEditUrl("https://www.google.com/maps/d/"))
+
+        assertTrue(MyMapWebViewClient.isMyMapsViewerUrl("https://www.google.com/maps/d/viewer?mid=1abcXYZ"))
+        assertTrue(MyMapWebViewClient.isMyMapsViewerUrl("https://www.google.com/maps/d/u/1/viewer?mid=1abcXYZ&ll=25.03,121.56&z=14"))
+        assertFalse(MyMapWebViewClient.isMyMapsViewerUrl("https://www.google.com/maps/d/edit?mid=1abcXYZ"))
+        assertFalse(MyMapWebViewClient.isMyMapsViewerUrl("https://www.google.com/maps/d/viewer"))
+        assertFalse(MyMapWebViewClient.isMyMapsViewerUrl("https://www.google.com/maps/d/kml?mid=1abcXYZ"))
+
+        assertTrue(MyMapWebViewClient.isMyMapsHomeListUrl("https://www.google.com/maps/d/"))
+        assertTrue(MyMapWebViewClient.isMyMapsHomeListUrl("https://www.google.com/maps/d/u/0/"))
+        assertFalse(MyMapWebViewClient.isMyMapsHomeListUrl("https://www.google.com/maps/d/edit?mid=1abcXYZ"))
+        assertFalse(MyMapWebViewClient.isMyMapsHomeListUrl("https://www.google.com/maps/d/viewer?mid=1abcXYZ"))
+        assertFalse(MyMapWebViewClient.isMyMapsHomeListUrl("https://www.google.com/maps/d/kml?mid=1abcXYZ"))
+    }
+
+    @Test
+    fun `buildMyMapsModeUrl converts between edit and viewer while preserving account prefix, mid, hl, z and ll`() {
+        val editUrl = "https://www.google.com/maps/d/u/0/edit?mid=1abcXYZ&hl=zh-TW&ll=25.033,121.565&z=15"
+        val convertedViewer = MyMapWebViewClient.buildMyMapsModeUrl(editUrl, toEditMode = false)
+        assertEquals(
+            "https://www.google.com/maps/d/u/0/viewer?mid=1abcXYZ&hl=zh-TW&ll=25.033,121.565&z=15",
+            convertedViewer
+        )
+
+        val convertedBackEdit = MyMapWebViewClient.buildMyMapsModeUrl(convertedViewer!!, toEditMode = true)
+        assertEquals(editUrl, convertedBackEdit)
+
+        // Override existing ll coordinate
+        val overrideExistingLl = MyMapWebViewClient.buildMyMapsModeUrl(
+            currentUrl = convertedViewer,
+            toEditMode = true,
+            overrideLat = 25.033964,
+            overrideLng = 121.564468
+        )
+        assertEquals(
+            "https://www.google.com/maps/d/u/0/edit?mid=1abcXYZ&hl=zh-TW&ll=25.033964,121.564468&z=15",
+            overrideExistingLl
+        )
+
+        // Append ll when absent, without account prefix
+        val noLlViewer = "https://www.google.com/maps/d/viewer?mid=1abcXYZ&z=13"
+        val appendedLlEdit = MyMapWebViewClient.buildMyMapsModeUrl(
+            currentUrl = noLlViewer,
+            toEditMode = true,
+            overrideLat = 68.514123,
+            overrideLng = 17.012345
+        )
+        assertEquals(
+            "https://www.google.com/maps/d/edit?mid=1abcXYZ&z=13&ll=68.514123,17.012345",
+            appendedLlEdit
+        )
+
+        // Ignore invalid override coordinates and preserve original ll
+        val invalidOverride = MyMapWebViewClient.buildMyMapsModeUrl(
+            currentUrl = editUrl,
+            toEditMode = false,
+            overrideLat = 0.0,
+            overrideLng = 0.0
+        )
+        assertEquals(
+            "https://www.google.com/maps/d/u/0/viewer?mid=1abcXYZ&hl=zh-TW&ll=25.033,121.565&z=15",
+            invalidOverride
+        )
+
+        // Return null safely for home page, KML export, missing mid, or non-MyMaps URLs
+        assertNull(MyMapWebViewClient.buildMyMapsModeUrl("https://www.google.com/maps/d/", toEditMode = false))
+        assertNull(MyMapWebViewClient.buildMyMapsModeUrl("https://www.google.com/maps/d/u/0/", toEditMode = true))
+        assertNull(MyMapWebViewClient.buildMyMapsModeUrl("https://www.google.com/maps/d/kml?mid=1abcXYZ", toEditMode = false))
+        assertNull(MyMapWebViewClient.buildMyMapsModeUrl("https://www.google.com/maps/d/u/0/kml?mid=1abcXYZ&forcekml=1", toEditMode = true))
+        assertNull(MyMapWebViewClient.buildMyMapsModeUrl("https://www.google.com/maps/d/edit", toEditMode = false))
+        assertNull(MyMapWebViewClient.buildMyMapsModeUrl("https://accounts.google.com/ServiceLogin?mid=1abcXYZ", toEditMode = false))
     }
 }

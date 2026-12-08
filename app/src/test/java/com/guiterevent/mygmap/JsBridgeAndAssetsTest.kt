@@ -182,6 +182,14 @@ class JsBridgeAndAssetsTest {
         // Phase 17 required Inner Closure Button Resolution & Strict Save Exit Verification
         assertTrue("JS must define resolveClickableButton", jsText.contains("resolveClickableButton"))
         assertTrue("JS must define clickInfoWindowControl", jsText.contains("clickInfoWindowControl"))
+
+        // Phase 18 required Accidental Edit Detection & Intentional Edit Suppression & /viewer #legendPanel Drawer
+        assertTrue("JS must define markIntentionalEditAction", jsText.contains("markIntentionalEditAction"))
+        assertTrue("JS must define checkAccidentalEditAfterInteraction", jsText.contains("checkAccidentalEditAfterInteraction"))
+        assertTrue("JS must define isUndoButtonEnabled", jsText.contains("isUndoButtonEnabled"))
+        assertTrue("JS must report onAccidentalEditDetected", jsText.contains("onAccidentalEditDetected"))
+        assertTrue("CSS must support /viewer #legendPanel drawer", cssText.contains("#legendPanel"))
+        assertTrue("JS must support /viewer #legendPanel and protect #featurecardPanel", jsText.contains("legendPanel") && jsText.contains("isOrContainsFeatureCardPanel"))
     }
 
     @Test

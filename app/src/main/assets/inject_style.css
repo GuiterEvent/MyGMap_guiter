@@ -22,6 +22,7 @@ body.mygmap-mobile-mode {
 
 /* 讓地圖主畫布在左側面板收合時佔滿 100% 螢幕寬度，並強化多點觸控與拖曳手勢隔離 */
 body.mygmap-mobile-mode #map-canvas,
+body.mygmap-mobile-mode #map_canvas,
 body.mygmap-mobile-mode #lyra-canvas,
 body.mygmap-mobile-mode [data-mygmap-role="map-canvas"] {
     left: 0 !important;
@@ -36,11 +37,47 @@ body.mygmap-mobile-mode [data-mygmap-role="map-canvas"] {
     -webkit-user-select: none !important;
 }
 
+/* Phase 18：閱讀模式 (/maps/d/viewer) 下強制地圖畫布及其祖先鏈滿版可見，
+ * 避免 Google /viewer 在窄螢幕 (width=device-width) 將地圖區設為 left: 320px、width: 0 或 display: none 導致空白 */
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="map-canvas-ancestor"] {
+    visibility: visible !important;
+    opacity: 1 !important;
+    transform: none !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode #map-canvas,
+body.mygmap-mobile-mode.mygmap-viewer-mode #map_canvas,
+body.mygmap-mobile-mode.mygmap-viewer-mode #lyra-canvas,
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="map-canvas"] {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    max-width: 100vw !important;
+    max-height: 100vh !important;
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    transform: none !important;
+    z-index: 1 !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode .gm-style {
+    width: 100% !important;
+    height: 100% !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+}
+
 /* ----------------------------------------------------------------------------
- * 2. 左側圖層面板抽屜化 (#featurelist-pane / [data-mygmap-role="layer-panel"])
+ * 2. 左側圖層面板抽屜化 (#featurelist-pane / #legendPanel / [data-mygmap-role="layer-panel"])
  * ---------------------------------------------------------------------------- */
 body.mygmap-mobile-mode [data-mygmap-role="layer-panel"],
-body.mygmap-mobile-mode #featurelist-pane:not([data-mygmap-role="layer-panel"] *) {
+body.mygmap-mobile-mode #featurelist-pane:not([data-mygmap-role="layer-panel"] *),
+body.mygmap-mobile-mode #legendPanel:not([data-mygmap-role="layer-panel"] *) {
     position: fixed !important;
     top: 0 !important;
     left: 0 !important;
@@ -64,8 +101,9 @@ body.mygmap-mobile-mode #featurelist-pane:not([data-mygmap-role="layer-panel"] *
     will-change: transform;
 }
 
-/* 當 #featurelist-pane 位於被標記的 layer-panel 容器內部時，讓其自適應抽屜寬高 */
-body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] #featurelist-pane {
+/* 當 #featurelist-pane 或 /viewer #legendPanel 位於被標記的 layer-panel 容器內部時，讓其自適應抽屜寬高 */
+body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] #featurelist-pane,
+body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] #legendPanel {
     width: 100% !important;
     max-width: 100% !important;
     height: 100% !important;
@@ -80,8 +118,10 @@ body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] #featurelist-pane {
 /* 抽屜收合狀態 (預設)：滑出左側畫面外 (-105%) 並隱藏事件，釋放 100% 地圖視野且絕不攔截左側邊緣手勢 */
 body.mygmap-mobile-mode.mygmap-drawer-closed [data-mygmap-role="layer-panel"],
 body.mygmap-mobile-mode.mygmap-drawer-closed #featurelist-pane:not([data-mygmap-role="layer-panel"] *),
+body.mygmap-mobile-mode.mygmap-drawer-closed #legendPanel:not([data-mygmap-role="layer-panel"] *),
 body.mygmap-mobile-mode:not(.mygmap-drawer-open) [data-mygmap-role="layer-panel"],
-body.mygmap-mobile-mode:not(.mygmap-drawer-open) #featurelist-pane:not([data-mygmap-role="layer-panel"] *) {
+body.mygmap-mobile-mode:not(.mygmap-drawer-open) #featurelist-pane:not([data-mygmap-role="layer-panel"] *),
+body.mygmap-mobile-mode:not(.mygmap-drawer-open) #legendPanel:not([data-mygmap-role="layer-panel"] *) {
     transform: translateX(-105%) !important;
     pointer-events: none !important;
     visibility: hidden !important;
@@ -89,7 +129,8 @@ body.mygmap-mobile-mode:not(.mygmap-drawer-open) #featurelist-pane:not([data-myg
 
 /* 抽屜展開狀態：平滑滑入畫面左側，並解除上下滑動限制與補足底部留白 */
 body.mygmap-mobile-mode.mygmap-drawer-open [data-mygmap-role="layer-panel"],
-body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane:not([data-mygmap-role="layer-panel"] *) {
+body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane:not([data-mygmap-role="layer-panel"] *),
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel:not([data-mygmap-role="layer-panel"] *) {
     transform: translateX(0) !important;
     pointer-events: auto !important;
     visibility: visible !important;
@@ -102,9 +143,15 @@ body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane:not([data-mygmap-ro
     box-sizing: border-box !important;
 }
 
+/* Phase 18：/viewer 閱讀模式下若 Google 原生對 #legendPanel 掛了 display: none，展開抽屜時強制恢復可見 */
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel {
+    display: block !important;
+}
+
 /* Phase 14：強制覆寫 Google 桌面版拖曳排序留下的 touch-action: none，確保手指在圖層清單任意位置皆可上下滑動 */
 body.mygmap-mobile-mode.mygmap-drawer-open [data-mygmap-role="layer-panel"] *,
-body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane * {
+body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane *,
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel * {
     touch-action: pan-y !important;
 }
 
@@ -114,7 +161,9 @@ body.mygmap-mobile-mode.mygmap-drawer-open [data-mygmap-role="layer-panel"] [cla
 body.mygmap-mobile-mode.mygmap-drawer-open [data-mygmap-role="layer-panel"] [class*="content"],
 body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane [id*="featurelist"],
 body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane [class*="scrollable"],
-body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane [class*="content"] {
+body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane [class*="content"],
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel [class*="scrollable"],
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel [class*="content"] {
     overflow-y: auto !important;
     max-height: none !important;
     -webkit-overflow-scrolling: touch !important;
@@ -132,7 +181,13 @@ body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane [role="button"],
 body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane [role="checkbox"],
 body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane input,
 body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane a,
-body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane label {
+body.mygmap-mobile-mode.mygmap-drawer-open #featurelist-pane label,
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel button,
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel [role="button"],
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel [role="checkbox"],
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel input,
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel a,
+body.mygmap-mobile-mode.mygmap-drawer-open #legendPanel label {
     pointer-events: auto !important;
     cursor: pointer !important;
 }
@@ -476,7 +531,8 @@ body.mygmap-mobile-mode.mygmap-pin-view-hidden .gm-style-iw-t,
 body.mygmap-mobile-mode.mygmap-pin-view-hidden .gm-style-iw,
 body.mygmap-mobile-mode.mygmap-pin-view-hidden .gm-style-iw-c,
 body.mygmap-mobile-mode.mygmap-pin-view-hidden .gm-style-iw-tc,
-body.mygmap-mobile-mode.mygmap-pin-view-hidden #map-infowindow-container {
+body.mygmap-mobile-mode.mygmap-pin-view-hidden #map-infowindow-container,
+body.mygmap-mobile-mode.mygmap-pin-view-hidden #featurecardPanel {
     opacity: 0 !important;
     pointer-events: none !important;
 }

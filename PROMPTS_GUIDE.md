@@ -895,3 +895,82 @@
    - 三道自測全部 PASS 後，更新 `PROJECT_PLAN.md`：將 Phase 17 勾選為 `[x]`，並在「Phase 17 交接紀錄」貼上三道自測的實測結果摘要。
 ```
 
+---
+
+## 【Phase 18 Prompt】POI 防誤移雙重防護：預設「🔒 閱讀模式 (`viewer`) ↔ ✏️ 編輯模式 (`edit`)」切換 ＋ 編輯模式「⚠️ 誤移偵測與 ↩️ 立即復原」（含三道強制自測關卡，嚴禁打包 APK）
+
+```markdown
+請先完整閱讀專案根目錄下的 `PROJECT_PLAN.md`（包含「給 AI 助手的特別指令」之三道自動自測關卡與最新的 Phase 18 規格），並檢視現有的 `MyMapWebViewClient.kt`、`MyMapScreen.kt`、`MyMapJsBridge.kt`、`WebViewInjector.kt`、`app/src/main/assets/inject_script.js`、`app/src/main/assets/inject_style.css` 與 `scripts/test_inject_dom.mjs`。
+
+現在請直接修改專案中的檔案，執行 **Phase 18：實作 POI 防誤移雙重防護（方案四：預設 🔒 閱讀模式 `viewer` ↔ ✏️ 編輯模式 `edit` 一鍵切換 ＋ 編輯模式 ⚠️ 誤移偵測與 ↩️ 立即復原）**（注意：請務必直接寫入修改 `d:\CodeBase\GuiterEvent\MyGMap_guiter` 下的檔案；**嚴禁執行打包 APK 的 `build.bat` / `assembleDebug`**，但**必須親自跑完底部的三道自動自測關卡全數 PASS 後才可回報完成**）。
+
+### 🎯 核心需求與體驗目標：
+- 使用者在閱讀／瀏覽地圖時，點選 POI 若手指不小心滑到，Google 編輯頁 (`/maps/d/edit`) 會直接把 POI 拖曳移位並自動寫回雲端，造成資料錯亂。
+- **雙重防護方案**：
+  1. **第一道防線（100% 物理防誤移）**：從地圖列表點開任一地圖時，**預設進入 Google 官方唯讀 `🔒 閱讀模式 (/maps/d/viewer)`**，所有 POI 100% 不可拖曳！需要編輯時，點一下頂部狀態列（或觸發編輯動作）即可一鍵切換成 `✏️ 編輯模式 (/maps/d/edit)`，切換時自動保留目前的 `mid`、中心座標 `ll` 與縮放 `z`。
+  2. **第二道防線（編輯中誤移秒救）**：切換至 `✏️ 編輯模式` 後，自動監控網頁 Undo 狀態；只要偵測到非刻意編輯動作（例如滑地圖時誤拖動了 POI）導致地圖變動，立刻彈出 **「⚠️ 偵測到標記可能被移動或修改 — [↩️ 立即復原]」** 橫幅，一鍵還原！
+
+---
+
+### 🛠️ 本階段實作要求：
+
+1. **實作 `viewer` ↔ `edit` 網址轉換與預設閱讀模式攔截 (`webview/MyMapWebViewClient.kt`)**：
+   - 在 `MyMapWebViewClient.Companion` 新增純函式（方便 JVM 單元測試）：
+     - `fun isMyMapsEditUrl(url: String?): Boolean`：判斷是否為 `/maps/d/(u/\d+/)?edit` 且帶有 `mid=` 參數。
+     - `fun isMyMapsViewerUrl(url: String?): Boolean`：判斷是否為 `/maps/d/(u/\d+/)?viewer` 且帶有 `mid=` 參數。
+     - `fun buildMyMapsModeUrl(currentUrl: String, toEditMode: Boolean, overrideLat: Double? = null, overrideLng: Double? = null): String?`：
+       - 若非帶有 `mid=` 的 Google 我的地圖網址則回傳 `null`。
+       - 精準保留原網址中的多帳號前綴（例如 `/maps/d/u/0/` 或 `/maps/d/`）、`mid`、`hl`、`z`（若有）與 `ll`（若傳入有效 `overrideLat`/`overrideLng` 則更新 `ll=lat,lng`，否則沿用原 `ll`），僅將路徑段 `/edit` ↔ `/viewer` 互換。
+   - 在 `MyMapWebViewClient` 加入閱讀保護狀態控制（例如 `var isReadOnlyDefaultEnabled: Boolean = true` 與 `@Volatile var unlockedEditMid: String? = null`）：
+     - 在 `shouldOverrideUrlLoading`（MainFrame GET 請求）：當 `isReadOnlyDefaultEnabled == true` 且目標網址為 `isMyMapsEditUrl(url)` 時，提取其 `mid`；若 `mid != unlockedEditMid`（代表使用者從列表剛點進來、尚未主動切換到編輯模式），立即用 `buildMyMapsModeUrl(url, toEditMode = false)` 改寫為 `/viewer` 網址並呼叫 `view.loadUrl(viewerUrl)` 回傳 `true`！
+     - 當使用者回到地圖列表首頁 (`/maps/d/` 不含 `mid`) 時，自動重設 `unlockedEditMid = null`（下次再點開地圖時同樣安全預設為 `🔒 閱讀模式`）。
+     - **切記**：絕不攔截 `/maps/d/kml` 匯出下載網址，也絕不干擾 Google OAuth 登入流程與單向 UA 鎖定邏輯！
+
+2. **頂部「🔒 閱讀模式 ↔ ✏️ 編輯模式」一鍵切換按鈕與閱讀模式引導 (`ui/MyMapScreen.kt`)**：
+   - 根據 `currentUrl` 維護 `val isReadOnlyViewerMode = MyMapWebViewClient.isMyMapsViewerUrl(currentUrl)` 與 `val isWritableEditorMode = MyMapWebViewClient.isMyMapsEditUrl(currentUrl)`。
+   - 實作 `switchMapReadEditMode(toEditMode: Boolean)`：
+     - 先透過 `WebViewInjector.extractNavigationContext(wv)`（或直接從 `currentUrl`）取得目前的 `mid` 與中心座標，更新 `MyMapWebViewClient.unlockedEditMid = if (toEditMode) mid else null`。
+     - 透過 `MyMapWebViewClient.buildMyMapsModeUrl(activeUrl, toEditMode = toEditMode, ...)` 組合目標網址，清除 `selectedPinInfo = null`、`isAddMarkerMode = false` 並載入目標網址；同時顯示簡短 Toast（`"✏️ 已切換至編輯模式"` 或 `"🔒 已切換至閱讀保護模式（防誤移）"`）。
+   - **升級 `TopStatusHeader` 的頁面模式徽章為可點擊切換按鈕**：
+     - 當位於地圖頁 (`isEditorPage` / 網址含 `mid=`) 時：
+       - 若為 `isReadOnlyViewerMode`：顯示青綠色可點擊膠囊 **`🔒 閱讀模式`**（點擊即呼叫 `switchMapReadEditMode(true)` 切到編輯模式）。
+       - 若為 `isWritableEditorMode`：顯示琥珀/橘色可點擊膠囊 **`✏️ 編輯模式`**（點擊即呼叫 `switchMapReadEditMode(false)` 切回閱讀保護模式）。
+     - 當位於地圖列表頁時維持原樣顯示 `📋 地圖列表頁`。
+   - **閱讀模式下的編輯操作無縫銜接**：
+     - 當 `isReadOnlyViewerMode == true` 時，若使用者點擊：
+       - `SelectedPinBottomCard` 的「✏️ 編輯」按鈕（文字可貼心顯示為 **`🔓 編輯`**）
+       - 底部工具列的「📌 插針」按鈕
+       - 右下角的「📍 標記目前位置」按鈕
+       - 立即呼叫 `switchMapReadEditMode(true)` 自動幫使用者切換至編輯模式，並以 Toast 提示 `"✏️ 目前為閱讀保護模式，已自動為您切換至編輯模式"`！
+   - **確認 `/maps/d/viewer` 下的相容性 (`assets/inject_script.js` & `assets/inject_style.css`)**：
+     - 檢查 `inject_script.js` 在 `/maps/d/viewer` 網址下，點選 POI 與開關圖層抽屜是否正常；若 `/viewer` 頁面的詳情面板不是 `#map-infowindow-container` / `.gm-style-iw` 時，確保不要誤隱藏它（目前隱藏規則僅針對 `.gm-style-iw*` 與 `#map-infowindow-container`，保持這點即可，並確保 `extractSelectedPinUiState()` 若在 `/viewer` 偵測到 `.gm-style-iw` 依然能正常彈出 `SelectedPinBottomCard` 進行導航/街景/複製座標）。
+
+3. **第二道防線：編輯模式下「⚠️ 誤移偵測 ＋ ↩️ 立即復原」浮動提示 (`assets/inject_script.js`、`webview/MyMapJsBridge.kt` & `ui/MyMapScreen.kt`)**：
+   - 在 `inject_script.js` 中：
+     - 於 `helperState` 新增 `intentionalEditUntil: 0` 與 `lastUndoEnabledState: null`、`lastMapDragEndedAt: 0`。
+     - 新增 `markIntentionalEditAction(durationMs)`（預設 `3500ms`），並在所有我們主動觸發的編輯動作開頭與結尾呼叫它：`saveNativePinEdit`、`deleteSelectedPin`、`addGpsPinToMap`、`clickAddToMap`、`activateAddMarkerTool`、`triggerUndo`、`triggerRedo`。
+     - 新增 `isUndoButtonEnabled()`：尋找 `findElement('undoTool')`（`[aria-label*="復原"]` / `[aria-label*="Undo"]`），回傳 `Boolean(el && el.getAttribute('aria-disabled') !== 'true' && !el.disabled && !(el.classList && el.classList.contains('goog-toolbar-button-disabled')))`。
+     - 新增 `checkAccidentalEditAfterInteraction()`：
+       - 僅在編輯頁 (`/maps/d/edit`，排除 `/viewer`) 生效。
+       - 當偵測到 `undoEnabled` 由 `false -> true`（或在畫布拖曳結束後 `350ms` / `900ms` 內 Undo 變為可用），且 `Date.now() > helperState.intentionalEditUntil`、且非 `helperState.nativePinEditing` / `helperState.activeTool === 'addMarker'` 時：
+         - 呼叫 `window.AndroidBridge.onAccidentalEditDetected('undo_became_available')` 通知 Android！
+     - 於 `window.MyGMapHelper` 公開 `markIntentionalEditAction` 與 `checkAccidentalEditAfterInteraction` 方便回歸測試。
+   - 在 `MyMapJsBridge.kt` 新增 `@JavascriptInterface fun onAccidentalEditDetected(reason: String?)` 與主執行緒回呼 `onAccidentalEditDetectedCallback: (String) -> Unit = {}`。
+   - 在 `MyMapScreen.kt` 新增 `showAccidentalEditBanner` 狀態與 `AccidentalEditUndoBanner`：
+     - 僅於 `isWritableEditorMode && showAccidentalEditBanner` 時顯示於頂部狀態列下方（琥珀色警示卡片：**「⚠️ 偵測到標記可能被移動或修改」** ＋ 醒目 **[↩️ 立即復原]** 按鈕 ＋ **[✕]** 關閉，並用 `LaunchedEffect` 在 6 秒後自動隱藏）。
+     - 點擊 **[↩️ 立即復原]** 立即呼叫 `WebViewInjector.triggerUndo(wv)`、收合橫幅並 Toast 提示 `"↩️ 已復原剛才的地圖變更"`。
+
+4. **更新測試並強制通過「三道自動自測關卡」（嚴禁打包 APK）**：
+   - 在 `UserAgentStrategyTest.kt`（或 `MapExportAndIntentHelperTest.kt`）新增單元測試驗證：
+     - `isMyMapsEditUrl` / `isMyMapsViewerUrl`
+     - `buildMyMapsModeUrl` 正確在 `/edit` ↔ `/viewer` 間轉換並完整保留 `/u/0/`、`mid`、`ll`、`z`、`hl`，且支援覆寫 `ll` 座標，並對 `/maps/d/` 首頁或 `/maps/d/kml` 安全回傳 `null`。
+   - 在 `scripts/test_inject_dom.mjs` 新增至少 2 組 Phase 18 行為回歸測試：
+     - **編輯模式誤移偵測測試**：模擬 `/maps/d/edit?mid=123`，Undo 按鈕由 `aria-disabled="true"` 變為 `"false"` 且非刻意編輯視窗時，驗證 `AndroidBridge.onAccidentalEditDetected` 被觸發。
+     - **刻意編輯抑制測試**：呼叫 `markIntentionalEditAction(3500)`（如剛執行完 `saveNativePinEdit` 或 `triggerUndo`）後 Undo 狀態變化時，驗證**不會**誤觸發 `onAccidentalEditDetected`。
+   - **必須親自依序執行以下三道自動自測關卡並全數 PASS（嚴禁執行打包 APK 的 `build.bat` / `assembleDebug`）**：
+     1. `node --check app/src/main/assets/inject_script.js`
+     2. `node scripts/test_inject_dom.mjs`
+     3. `cmd /c build.bat test --no-explorer`（僅跑 Kotlin 編譯與全部 JUnit 單元測試，不打包 APK、不進版）
+   - 三道自測全部 PASS 後，更新 `PROJECT_PLAN.md`：將 Phase 18 勾選為 `[x]`，並在「Phase 18 交接紀錄」貼上三道自測的實測結果摘要。
+```
+

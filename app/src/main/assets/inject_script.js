@@ -101,11 +101,13 @@
         },
         layerPanel: {
             roleAttr: 'layer-panel',
-            ids: ['featurelist-pane'],
-            labels: ['圖層面板', 'Feature list', 'Layers'],
+            ids: ['featurelist-pane', 'legendPanel'],
+            labels: ['圖層面板', 'Feature list', 'Layers', '圖例', 'Legend'],
             selectors: [
                 '#featurelist-pane',
-                '.hz-featurelist-panel'
+                '#legendPanel',
+                '.hz-featurelist-panel',
+                '.i4ewOd-mU4ghb-haAclf'
             ],
             heuristic: function () {
                 return findLayerPanelByHeuristic();
@@ -201,7 +203,8 @@
             return true;
         }
         var protectedSelector =
-            '#map-canvas, #lyra-canvas, #map-container, .gm-style, canvas, ' +
+            '#map-canvas, #map_canvas, #lyra-canvas, #map-container, #map, .gm-style, canvas, ' +
+            '[aria-label="地圖"], [aria-label="Map"], [role="region"][aria-label*="地圖"], [role="region"][aria-label*="Map"], ' +
             '#mapsprosearch-field, [role="toolbar"], [data-mygmap-role="map-canvas"]';
         try {
             if (typeof el.matches === 'function' && el.matches(protectedSelector)) {
@@ -220,22 +223,34 @@
      * 定位地圖主畫布元素：優先 #map-canvas / #lyra-canvas，次之為不包含 #featurelist-pane 的 .gm-style 外層地圖容器
      */
     function findMapCanvasElement() {
-        var directCanvas = document.getElementById('map-canvas') || document.getElementById('lyra-canvas');
+        var directCanvas =
+            document.getElementById('map-canvas') ||
+            document.getElementById('map_canvas') ||
+            document.getElementById('lyra-canvas');
         if (directCanvas) {
             return directCanvas;
         }
-        var mapContainer = document.getElementById('map-container');
-        if (mapContainer && !(mapContainer.querySelector && mapContainer.querySelector('#featurelist-pane'))) {
-            return mapContainer;
+        var mapById = document.getElementById('map') || document.getElementById('map-container');
+        if (mapById && !(mapById.querySelector && (
+            mapById.querySelector('#featurelist-pane') ||
+            mapById.querySelector('#legendPanel') ||
+            mapById.querySelector('#featurecardPanel')
+        ))) {
+            return mapById;
         }
-        var gmStyle = document.querySelector('.gm-style');
-        if (gmStyle) {
-            var best = gmStyle;
-            var candidate = gmStyle.parentElement;
+        var mapCore =
+            document.querySelector('.gm-style') ||
+            document.querySelector('[aria-label="地圖"], [aria-label="Map"], [role="region"][aria-label*="地圖"], [role="region"][aria-label*="Map"]');
+        if (mapCore) {
+            var best = mapCore;
+            var candidate = mapCore.parentElement;
             var depth = 0;
-            while (candidate && candidate !== document.body && candidate !== document.documentElement && depth < 3) {
+            while (candidate && candidate !== document.body && candidate !== document.documentElement && depth < 4) {
                 if (candidate.querySelector && (
                     candidate.querySelector('#featurelist-pane') ||
+                    candidate.querySelector('#legendPanel') ||
+                    candidate.querySelector('#featurecardPanel') ||
+                    candidate.querySelector('[role="checkbox"]') ||
                     candidate.querySelector('#mapsprosearch-field') ||
                     candidate.querySelector('[role="toolbar"]')
                 )) {
@@ -251,13 +266,27 @@
     }
 
     /**
-     * 啟發式結構搜尋：尋找畫面左側固定寬度的圖層面板容器
-     * 嚴格禁止攀爬至任何 containsMapOrEditorRoot(el) === true 的地圖共用外層容器。
+     * Phase 18：判斷節點是否為 /viewer 的 POI 詳情卡 (#featurecardPanel) 或包含它（絕不可被誤標為 layer-panel）
+     */
+    function isOrContainsFeatureCardPanel(el) {
+        if (!el || el.nodeType !== 1) return false;
+        if (el.id === 'featurecardPanel') return true;
+        if (el.querySelector && el.querySelector('#featurecardPanel')) return true;
+        return false;
+    }
+
+    /**
+     * 啟發式結構搜尋：尋找畫面左側固定寬度的圖層面板容器（同時相容 /edit 的 #featurelist-pane 與 /viewer 的 #legendPanel）
+     * 嚴格禁止攀爬至任何 containsMapOrEditorRoot(el) === true 的地圖共用外層容器或 #featurecardPanel。
      */
     function findLayerPanelByHeuristic() {
         var existingTagged = document.querySelector('[data-mygmap-role="layer-panel"]');
         if (existingTagged) {
-            if (isElementUsable(existingTagged) && !containsMapOrEditorRoot(existingTagged)) {
+            var stillConnected = Boolean(document.body && document.body.contains(existingTagged));
+            // 注意：抽屜收合時我們的 CSS 會將 layer-panel 設為 visibility: hidden，
+            // 因此只要節點仍在 DOM 中且未包含地圖/詳情卡根容器，就必須保留標記，絕不可在 MutationObserver 重掃時誤刪！
+            var usableOrCollapsedDrawer = (!helperState.drawerOpen && stillConnected) || isElementUsable(existingTagged);
+            if (usableOrCollapsedDrawer && canAssignRole('layer-panel', existingTagged)) {
                 return existingTagged;
             }
             existingTagged.removeAttribute('data-mygmap-role');
@@ -266,10 +295,16 @@
         var viewportHeight = window.innerHeight || 600;
         var viewportWidth = window.innerWidth || 360;
 
-        var featurePane = document.getElementById('featurelist-pane');
+        var featurePane = document.getElementById('featurelist-pane') || document.getElementById('legendPanel');
         if (featurePane) {
-            if (containsMapOrEditorRoot(featurePane)) {
+            if (containsMapOrEditorRoot(featurePane) || isOrContainsFeatureCardPanel(featurePane)) {
                 return null;
+            }
+            var isViewerLegend = featurePane.id === 'legendPanel';
+            // Phase 18：/viewer 閱讀模式下若直接命中 #legendPanel，僅在地圖主畫布已掛載且確定外層不含地圖時才允許往上微調，
+            // 絕不在地圖尚未掛載前盲目往上爬升至整個頁面根容器而把地圖一起藏起來！
+            if (isViewerLegend && !findMapCanvasElement()) {
+                return featurePane;
             }
             var current = featurePane;
             var bestPanel = featurePane;
@@ -277,8 +312,8 @@
             while (current && current.parentElement && current.parentElement !== document.body && depth < 4) {
                 var parent = current.parentElement;
 
-                // 條件 1：父層含地圖畫布、canvas、搜尋框或工具列，立即停止攀爬
-                if (containsMapOrEditorRoot(parent)) {
+                // 條件 1：父層含地圖畫布、canvas、搜尋框、工具列、/viewer POI 詳情卡，或未通過黃金防呆規則，立即停止攀爬
+                if (!canAssignRole('layer-panel', parent)) {
                     break;
                 }
 
@@ -299,14 +334,15 @@
                     break;
                 }
 
-                // 條件 3：父層佔滿整個視窗寬度且明顯寬於 #featurelist-pane，代表全螢幕外殼，立即停止
+                // 條件 3：父層佔滿整個視窗寬度且明顯寬於目前面板，代表全螢幕外殼，立即停止
                 var currentRect = current.getBoundingClientRect();
                 var pRect = parent.getBoundingClientRect();
                 if (pRect.width >= viewportWidth - 8 && pRect.width > currentRect.width + 16) {
                     break;
                 }
 
-                if (pRect.width > 0 && pRect.width <= 460 && pRect.height >= viewportHeight * 0.35) {
+                var maxParentWidth = isViewerLegend ? Math.max(460, viewportWidth + 4) : 460;
+                if (pRect.width > 0 && pRect.width <= maxParentWidth && pRect.height >= viewportHeight * 0.35) {
                     bestPanel = parent;
                     current = parent;
                     depth++;
@@ -317,20 +353,33 @@
             return bestPanel;
         }
 
-        // 第二階段結構啟發式掃描：僅在編輯頁執行，並嚴格跳過任何含地圖/編輯器根節點之容器
+        // 第二階段結構啟發式掃描：僅在地圖頁且「已偵測到獨立地圖畫布」時執行，
+        // 嚴格防止在地圖 (.gm-style) 尚未掛載前誤將整個頁面根容器標記為 layer-panel 導致地圖白屏！
         if (!detectIsEditorPage()) {
             return null;
         }
+        var liveMapForHeuristic = findMapCanvasElement();
+        if (!liveMapForHeuristic) {
+            return null;
+        }
 
+        var onViewerPage = isMyMapsViewerPage();
         var containers = document.querySelectorAll('div, aside, section');
-        var maxPanelWidth = Math.min(380, viewportWidth * 0.88);
+        // Phase 18：/maps/d/viewer 在窄手機視埠 (width=device-width) 會把圖層清單撐滿 100vw，
+        // 在嚴格受 containsMapOrEditorRoot 與 liveMapForHeuristic 保護的前提下，允許 /viewer 匹配寬度達 viewportWidth 的獨立側欄面板
+        var maxPanelWidth = onViewerPage
+            ? Math.max(460, viewportWidth + 4)
+            : Math.min(380, viewportWidth * 0.88);
+
+        var bestViewerCandidate = null;
+        var bestViewerScore = -1;
 
         for (var i = 0; i < containers.length; i++) {
             var candidate = containers[i];
-            if (candidate.id === 'map-canvas' || candidate.id === 'lyra-canvas' || candidate.id === BACKDROP_ID) {
+            if (candidate.id === 'map-canvas' || candidate.id === 'map_canvas' || candidate.id === 'lyra-canvas' || candidate.id === BACKDROP_ID) {
                 continue;
             }
-            if (containsMapOrEditorRoot(candidate)) {
+            if (!canAssignRole('layer-panel', candidate)) {
                 continue;
             }
             var cStyle = window.getComputedStyle(candidate);
@@ -343,12 +392,51 @@
             var isTallEnough = cRect.height >= viewportHeight * 0.42;
 
             if (isLeftAligned && isPanelWidth && isTallEnough) {
-                var buttonsCount = candidate.querySelectorAll('[role="button"], [role="checkbox"], input').length;
-                if (buttonsCount >= 2) {
+                var checkboxesCount = candidate.querySelectorAll('[role="checkbox"], input[type="checkbox"]').length;
+                var buttonsCount = candidate.querySelectorAll('[role="button"], [role="checkbox"], input, button').length;
+                if (onViewerPage) {
+                    if (checkboxesCount >= 1 || buttonsCount >= 2) {
+                        var score = checkboxesCount * 10 + buttonsCount;
+                        // 優先挑包含圖層勾選框且層級較高（包住上方紅條與清單）的非地圖側欄容器
+                        if (score > bestViewerScore) {
+                            bestViewerScore = score;
+                            bestViewerCandidate = candidate;
+                        }
+                    }
+                } else if (buttonsCount >= 2) {
                     return candidate;
                 }
             }
         }
+        if (bestViewerCandidate) {
+            return bestViewerCandidate;
+        }
+
+        // Phase 18 第三道保底（僅 /viewer 閱讀模式）：即使 Google 混淆了所有 ID/Class 且採 relative/static 排版，
+        // 仍可從圖層勾選框 ([role="checkbox"]) 往上爬升至「緊鄰地圖共用根容器前的最高私有側欄外殼」
+        if (onViewerPage) {
+            var viewerCheckboxes = document.querySelectorAll('[role="checkbox"], input[type="checkbox"]');
+            for (var cbIdx = 0; cbIdx < viewerCheckboxes.length; cbIdx++) {
+                var cb = viewerCheckboxes[cbIdx];
+                if (!cb || !isElementUsable(cb)) continue;
+                var curNode = cb.parentElement;
+                var topSidebar = null;
+                while (curNode && curNode !== document.body && curNode !== document.documentElement) {
+                    if (!canAssignRole('layer-panel', curNode)) {
+                        break;
+                    }
+                    var nodeRect = curNode.getBoundingClientRect ? curNode.getBoundingClientRect() : null;
+                    if (nodeRect && nodeRect.width >= 200 && nodeRect.height >= viewportHeight * 0.35) {
+                        topSidebar = curNode;
+                    }
+                    curNode = curNode.parentElement;
+                }
+                if (topSidebar) {
+                    return topSidebar;
+                }
+            }
+        }
+
         return null;
     }
 
@@ -382,12 +470,30 @@
     }
 
     /**
-     * 檢查是否允許將指定 roleAttr 標記於元素上（防止 layer-panel 誤標含地圖或非編輯頁容器）
+     * 檢查是否允許將指定 roleAttr 標記於元素上（黃金防呆：防止 layer-panel 誤標含地圖或尚未掛載地圖時的共用根容器）
      */
     function canAssignRole(roleAttr, el) {
         if (!el) return false;
         if (roleAttr === 'layer-panel') {
-            return detectIsEditorPage() && !containsMapOrEditorRoot(el);
+            if (!detectIsEditorPage() || containsMapOrEditorRoot(el) || isOrContainsFeatureCardPanel(el)) {
+                return false;
+            }
+            // 已知固定 ID (#featurelist-pane / #legendPanel) 直接放行
+            if (el.id === 'featurelist-pane' || el.id === 'legendPanel') {
+                return true;
+            }
+            // 非固定 ID 候選節點：必須確認畫面上已有獨立地圖畫布存在，且候選節點絕不包含或重疊於地圖畫布
+            var liveMap = findMapCanvasElement();
+            if (!liveMap || el === liveMap) {
+                return false;
+            }
+            if (typeof el.contains === 'function' && el.contains(liveMap)) {
+                return false;
+            }
+            if (typeof liveMap.contains === 'function' && liveMap.contains(el)) {
+                return false;
+            }
+            return true;
         }
         return true;
     }
@@ -474,8 +580,9 @@
         if (!el || el === document.body || el === document.documentElement) return false;
         if (el.nodeType !== 1) return false;
         if (el.querySelector && el.querySelector(
-            '#map-canvas, #lyra-canvas, #map-container, .gm-style, canvas, ' +
-            '#featurelist-pane, #map-infowindow-container'
+            '#map-canvas, #map_canvas, #lyra-canvas, #map-container, #map, .gm-style, canvas, ' +
+            '[aria-label="地圖"], [aria-label="Map"], [data-mygmap-role="map-canvas"], ' +
+            '#featurelist-pane, #legendPanel, #featurecardPanel, #map-infowindow-container'
         )) {
             return false;
         }
@@ -549,9 +656,25 @@
         var foundSummary = {};
 
         // 1. 先標記地圖主畫布以套用多點觸控、滿版可視與保護機制
+        var oldAncestors = document.querySelectorAll('[data-mygmap-role="map-canvas-ancestor"]');
+        for (var oa = 0; oa < oldAncestors.length; oa++) {
+            oldAncestors[oa].removeAttribute('data-mygmap-role');
+        }
         var mapCanvas = findMapCanvasElement();
         if (mapCanvas) {
             mapCanvas.setAttribute('data-mygmap-role', 'map-canvas');
+            // Phase 18：確保地圖畫布往上至 body 整條祖先鏈絕不殘留 layer-panel，並於 /viewer 標記 map-canvas-ancestor 防止被隱藏
+            var mapAnc = mapCanvas.parentElement;
+            var onViewerNow = isMyMapsViewerPage();
+            while (mapAnc && mapAnc !== document.body && mapAnc !== document.documentElement) {
+                if (mapAnc.getAttribute && mapAnc.getAttribute('data-mygmap-role') === 'layer-panel') {
+                    mapAnc.removeAttribute('data-mygmap-role');
+                }
+                if (onViewerNow && (!mapAnc.getAttribute || !mapAnc.getAttribute('data-mygmap-role'))) {
+                    mapAnc.setAttribute('data-mygmap-role', 'map-canvas-ancestor');
+                }
+                mapAnc = mapAnc.parentElement;
+            }
         }
 
         // 2. 自我修復清理：立即解除任何誤標在地圖/編輯器根容器或非編輯頁的 layer-panel 隱藏狀態
@@ -559,7 +682,7 @@
         var existingPanels = document.querySelectorAll('[data-mygmap-role="layer-panel"]');
         for (var p = 0; p < existingPanels.length; p++) {
             var taggedPanel = existingPanels[p];
-            if (!isEditor || containsMapOrEditorRoot(taggedPanel)) {
+            if (!isEditor || !canAssignRole('layer-panel', taggedPanel)) {
                 taggedPanel.removeAttribute('data-mygmap-role');
             }
         }
@@ -571,8 +694,8 @@
             var el = findElement(key);
             foundSummary[key] = Boolean(el);
 
-            // 若找到新增標記、選取或復原/重做工具，順便將其所屬工具列及外層陰影框標記為 editor-toolbar
-            if (el && (key === 'addMarkerTool' || key === 'selectTool' || key === 'drawLineTool' || key === 'undoTool' || key === 'redoTool')) {
+            // 若找到新增標記、選取或復原/重做工具（僅限編輯頁），順便將其所屬工具列及外層陰影框標記為 editor-toolbar
+            if (el && !isMyMapsViewerPage() && (key === 'addMarkerTool' || key === 'selectTool' || key === 'drawLineTool' || key === 'undoTool' || key === 'redoTool')) {
                 var toolbar = el.closest('[role="toolbar"], .goog-toolbar') || el.parentElement;
                 if (toolbar && isSafeOverlayChromeNode(toolbar)) {
                     var tbBest = toolbar;
@@ -592,7 +715,7 @@
         isEditor = detectIsEditorPage();
         var postPanels = document.querySelectorAll('[data-mygmap-role="layer-panel"]');
         for (var q = 0; q < postPanels.length; q++) {
-            if (!isEditor || containsMapOrEditorRoot(postPanels[q])) {
+            if (!isEditor || !canAssignRole('layer-panel', postPanels[q])) {
                 postPanels[q].removeAttribute('data-mygmap-role');
                 foundSummary.layerPanel = false;
             }
@@ -609,6 +732,19 @@
     }
 
     /**
+     * Phase 18：精準判斷目前網址是否為 Google 我的地圖編輯頁 (/maps/d/edit) 或唯讀閱讀頁 (/maps/d/viewer)
+     */
+    function isMyMapsEditPage() {
+        var pathname = (window.location && window.location.pathname) ? window.location.pathname : '';
+        return /\/maps\/d\/(?:u\/\d+\/)?edit(?:\/|$)/i.test(pathname);
+    }
+
+    function isMyMapsViewerPage() {
+        var pathname = (window.location && window.location.pathname) ? window.location.pathname : '';
+        return /\/maps\/d\/(?:u\/\d+\/)?viewer(?:\/|$)/i.test(pathname);
+    }
+
+    /**
      * 3. 偵測目前頁面是否為「地圖編輯頁 (Editor Page)」還是「地圖列表首頁 (Home List Page)」
      */
     function detectIsEditorPage() {
@@ -621,6 +757,7 @@
 
         var hasEditorDom = Boolean(
             document.getElementById('featurelist-pane') ||
+            document.getElementById('legendPanel') ||
             document.getElementById('mapsprosearch-field') ||
             document.querySelector('[data-mygmap-role="layer-panel"]') ||
             findBySemanticLabels(['新增標記', 'Add marker'])
@@ -646,7 +783,7 @@
             backdrop.setAttribute('aria-hidden', 'true');
             backdrop.addEventListener('click', function (e) {
                 if (e.target && e.target.closest && e.target.closest(
-                    '[role="menu"], .goog-menu, [role="dialog"], [data-mygmap-role="layer-panel"], [data-mygmap-role="layer-panel-shell"], #featurelist-pane'
+                    '[role="menu"], .goog-menu, [role="dialog"], [data-mygmap-role="layer-panel"], [data-mygmap-role="layer-panel-shell"], #featurelist-pane, #legendPanel'
                 )) {
                     return;
                 }
@@ -660,7 +797,7 @@
             var touchStartX = null;
             backdrop.addEventListener('touchstart', function (e) {
                 if (e.target && e.target.closest && e.target.closest(
-                    '[role="menu"], .goog-menu, [role="dialog"], [data-mygmap-role="layer-panel"], [data-mygmap-role="layer-panel-shell"], #featurelist-pane'
+                    '[role="menu"], .goog-menu, [role="dialog"], [data-mygmap-role="layer-panel"], [data-mygmap-role="layer-panel-shell"], #featurelist-pane, #legendPanel'
                 )) {
                     touchStartX = null;
                     return;
@@ -701,6 +838,10 @@
         lastCloseActionAt: 0,
         nativePinEditing: false,
         webPinEditAllowed: false,
+        intentionalEditUntil: 0,
+        lastUndoEnabledState: null,
+        lastMapDragEndedAt: 0,
+        lastAccidentalEditReportedAt: 0,
         initialized: false
     };
     if (typeof helperState.nativePinEditing !== 'boolean') {
@@ -708,6 +849,86 @@
     }
     if (typeof helperState.webPinEditAllowed !== 'boolean') {
         helperState.webPinEditAllowed = false;
+    }
+    if (typeof helperState.intentionalEditUntil !== 'number') {
+        helperState.intentionalEditUntil = 0;
+    }
+    if (helperState.lastUndoEnabledState === undefined) {
+        helperState.lastUndoEnabledState = null;
+    }
+    if (typeof helperState.lastMapDragEndedAt !== 'number') {
+        helperState.lastMapDragEndedAt = 0;
+    }
+    if (typeof helperState.lastAccidentalEditReportedAt !== 'number') {
+        helperState.lastAccidentalEditReportedAt = 0;
+    }
+
+    /**
+     * Phase 18（第二道防線）：標記目前處於使用者主動觸發的「刻意編輯視窗」，避免誤報誤移警示
+     */
+    function markIntentionalEditAction(durationMs) {
+        var ms = (typeof durationMs === 'number' && isFinite(durationMs) && durationMs > 0) ? durationMs : 3500;
+        var until = Date.now() + ms;
+        if (until > (helperState.intentionalEditUntil || 0)) {
+            helperState.intentionalEditUntil = until;
+        }
+        return helperState.intentionalEditUntil;
+    }
+
+    /**
+     * Phase 18（第二道防線）：檢查網頁 Undo（復原）工具按鈕是否處於啟用可點擊狀態
+     */
+    function isUndoButtonEnabled() {
+        var el = findElement('undoTool');
+        if (!el) return false;
+        var ariaDisabled = (typeof el.getAttribute === 'function') ? el.getAttribute('aria-disabled') : null;
+        var hasDisabledClass = Boolean(
+            el.classList && (
+                el.classList.contains('goog-toolbar-button-disabled') ||
+                el.classList.contains('jfk-button-disabled')
+            )
+        );
+        return Boolean(el && ariaDisabled !== 'true' && !el.disabled && !hasDisabledClass);
+    }
+
+    /**
+     * Phase 18（第二道防線）：僅於編輯模式 (/maps/d/edit) 偵測非刻意編輯動作（例如滑地圖時誤拖動 POI）
+     * 當偵測到 Undo 由 disabled -> enabled，且不在刻意編輯視窗 / 原生編輯 / 插針模式下，通知 Android 彈出復原提示條。
+     */
+    function checkAccidentalEditAfterInteraction() {
+        if (!isMyMapsEditPage()) {
+            helperState.lastUndoEnabledState = null;
+            return false;
+        }
+
+        var currentEnabled = isUndoButtonEnabled();
+        var prevEnabled = helperState.lastUndoEnabledState;
+        helperState.lastUndoEnabledState = currentEnabled;
+
+        var now = Date.now();
+        if (now <= (helperState.intentionalEditUntil || 0)) {
+            return false;
+        }
+        if (helperState.nativePinEditing || helperState.webPinEditAllowed || helperState.activeTool === 'addMarker') {
+            return false;
+        }
+
+        if (prevEnabled === false && currentEnabled === true) {
+            if (now - (helperState.lastAccidentalEditReportedAt || 0) < 1200) {
+                return false;
+            }
+            helperState.lastAccidentalEditReportedAt = now;
+            try {
+                if (window.AndroidBridge && typeof window.AndroidBridge.onAccidentalEditDetected === 'function') {
+                    window.AndroidBridge.onAccidentalEditDetected('undo_became_available');
+                }
+            } catch (err) {
+                console.warn('[MyGMap] AndroidBridge.onAccidentalEditDetected error:', err);
+            }
+            return true;
+        }
+
+        return false;
     }
 
     var mapResizeDebounceTimer = null;
@@ -721,8 +942,7 @@
             return;
         }
         var mapEl = document.querySelector('[data-mygmap-role="map-canvas"]') ||
-            document.getElementById('map-canvas') ||
-            document.getElementById('lyra-canvas');
+            findMapCanvasElement();
         if (!mapEl) {
             return;
         }
@@ -730,7 +950,8 @@
         var currentHref = (window.location && window.location.href) ? String(window.location.href) : '';
         var hasLayerPanel = Boolean(
             document.querySelector('[data-mygmap-role="layer-panel"]') ||
-            document.getElementById('featurelist-pane')
+            document.getElementById('featurelist-pane') ||
+            document.getElementById('legendPanel')
         );
 
         var needsInitialUrlResize = helperState.lastResizedEditorUrl !== currentHref;
@@ -753,6 +974,13 @@
             try {
                 window.dispatchEvent(new Event('resize'));
             } catch (_e) {}
+            if (isMyMapsViewerPage()) {
+                setTimeout(function () {
+                    try {
+                        window.dispatchEvent(new Event('resize'));
+                    } catch (_e2) {}
+                }, 420);
+            }
         }, 120);
     }
 
@@ -774,7 +1002,8 @@
             }
 
             var panel = document.querySelector('[data-mygmap-role="layer-panel"]') ||
-                document.getElementById('featurelist-pane');
+                document.getElementById('featurelist-pane') ||
+                document.getElementById('legendPanel');
             if (!panel) return;
 
             var current = panel.parentElement;
@@ -808,7 +1037,8 @@
             }
 
             var panel = document.querySelector('[data-mygmap-role="layer-panel"]') ||
-                document.getElementById('featurelist-pane');
+                document.getElementById('featurelist-pane') ||
+                document.getElementById('legendPanel');
             var drawerWidthPx = 0;
             if (panel && isElementUsable(panel)) {
                 var rect = panel.getBoundingClientRect();
@@ -859,6 +1089,13 @@
             document.body.classList.add('mygmap-inspect-mode');
         } else {
             document.body.classList.remove('mygmap-inspect-mode');
+        }
+
+        // Phase 18：標記閱讀模式 (/maps/d/viewer) 讓 CSS 強制地圖主畫布 100vw x 100vh 滿版顯示
+        if (isMyMapsViewerPage()) {
+            document.body.classList.add('mygmap-viewer-mode');
+        } else {
+            document.body.classList.remove('mygmap-viewer-mode');
         }
 
         // Phase 15：原生 EditPinDialog 編輯期間強制掛上 mygmap-native-pin-editing 隱藏網頁氣泡窗
@@ -1498,6 +1735,7 @@
      */
     function isInfoWindowVisible(el) {
         if (!el || el.id === BACKDROP_ID || !isElementUsable(el)) return false;
+        if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') return false;
         if (typeof el.getBoundingClientRect === 'function') {
             var rect = el.getBoundingClientRect();
             if (rect.width <= 4 || rect.height <= 4) {
@@ -1517,7 +1755,7 @@
     }
 
     /**
-     * 取得目前展開的圖釘氣泡窗 (InfoWindow) 容器
+     * 取得目前展開的圖釘氣泡窗 (InfoWindow) 或 /viewer 的 POI 詳情卡 (#featurecardPanel) 容器
      */
     function findInfoWindowContainer() {
         var selectors = [
@@ -1527,6 +1765,9 @@
             '.hz-infowindow',
             '[class*="infowindow"]'
         ];
+        if (isMyMapsViewerPage()) {
+            selectors.push('#featurecardPanel');
+        }
         for (var i = 0; i < selectors.length; i++) {
             try {
                 var els = document.querySelectorAll(selectors[i]);
@@ -1595,8 +1836,14 @@
             'button[aria-label*="Close"]',
             '[role="button"][aria-label*="關閉"]',
             '[role="button"][aria-label*="Close"]',
+            '[role="button"][aria-label*="返回"]',
+            '[role="button"][aria-label*="Back"]',
+            'button[aria-label*="返回"]',
+            'button[aria-label*="Back"]',
             '[data-tooltip*="關閉"]',
             '[data-tooltip*="Close"]',
+            '[data-tooltip*="返回"]',
+            '[data-tooltip*="Back"]',
             '[title*="關閉"]',
             '[title*="Close"]'
         ];
@@ -2164,6 +2411,7 @@
      * @returns {boolean} 是否成功啟動狀態機
      */
     function addGpsPinToMap(lat, lng, title, description) {
+        markIntentionalEditAction(5000);
         cancelActiveGpsPinTask();
 
         var numLat = Number(lat);
@@ -2300,6 +2548,7 @@
                         clipboardText: fallbackClipboard
                     });
 
+                    markIntentionalEditAction(5000);
                     simulateClick(addBtn);
                     pinAddedToLayer = true;
                     currentPhase = 'WAIT_INFOWINDOW_EDIT';
@@ -2358,7 +2607,9 @@
                     }
 
                     // 延遲 180ms 後自動點擊「儲存 (Save)」按鈕，確保 Closure Library 已接收 input 事件
+                    markIntentionalEditAction(3500);
                     setTimeout(function () {
+                        markIntentionalEditAction(3500);
                         var latestSaveBtn = findInfoWindowSaveButton();
                         var savedClicked = false;
                         if (latestSaveBtn) {
@@ -3559,7 +3810,7 @@
             var y = probes[i][1];
             var el = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
             if (!el || !el.closest) continue;
-            if (el.closest('#map-infowindow-container, .gm-style-iw, [role="button"], button, a, input, [data-mygmap-role="layer-panel"]')) {
+            if (el.closest('#map-infowindow-container, #featurecardPanel, .gm-style-iw, [role="button"], button, a, input, [data-mygmap-role="layer-panel"], #legendPanel')) {
                 continue;
             }
             if (el.closest('.gm-style, #map-canvas, #lyra-canvas, [data-mygmap-role="map-canvas"]')) {
@@ -3986,6 +4237,7 @@
      * 若有填寫說明卻未找到背景說明欄時明確回報錯誤而非假性成功。
      */
     function saveNativePinEdit(payloadJson) {
+        markIntentionalEditAction(3500);
         clearNativeEditPollTimer();
         helperState.webPinEditAllowed = false;
         helperState.nativePinEditing = true;
@@ -4080,7 +4332,9 @@
             }
 
             // Phase 17：延遲 260ms 確保 Google Closure InputHandler 已同步所有欄位變更，再穿透 Wrapper 點擊真正內層儲存按鈕
+            markIntentionalEditAction(3500);
             setTimeout(function () {
+                markIntentionalEditAction(3500);
                 var saveBtn = findInfoWindowSaveButton();
                 if (saveBtn) {
                     clickInfoWindowControl(saveBtn);
@@ -4094,6 +4348,7 @@
                 helperState.lastReportedPinStateJson = '';
 
                 function finishSaveSuccess() {
+                    markIntentionalEditAction(3500);
                     clearNativeEditPollTimer();
                     helperState.nativePinEditing = false;
                     helperState.webPinEditAllowed = false;
@@ -4260,6 +4515,7 @@
      * Phase 15 / Phase 16：取消原生編輯；若網頁本來就還在檢視模式（未點過編輯鈕），直接解除鎖定、零地圖移動。
      */
     function cancelNativePinEdit() {
+        markIntentionalEditAction(2000);
         clearNativeEditPollTimer();
         helperState.webPinEditAllowed = false;
 
@@ -4361,6 +4617,7 @@
      * Phase 15 / Phase 16：刪除目前選取的圖釘（若背景處於編輯模式先取消返回檢視再點擊刪除按鈕，並自動處理確認對話框）
      */
     function deleteSelectedPin() {
+        markIntentionalEditAction(3500);
         clearNativeEditPollTimer();
         helperState.webPinEditAllowed = false;
         helperState.nativePinEditing = false;
@@ -4388,9 +4645,11 @@
         }
 
         function triggerDeleteButton(delBtn) {
+            markIntentionalEditAction(3500);
             var ok = clickInfoWindowControl(delBtn);
             scheduleMapViewportScrollUnlock();
             setTimeout(function () {
+                markIntentionalEditAction(3500);
                 clickConfirmDialogIfPresent();
                 applyBodyClasses();
                 resetMapViewportScrollLock(true);
@@ -4453,6 +4712,7 @@
      * Phase 15 逃生門：關閉原生編輯模式並切回原網頁氣泡窗編輯介面（供上傳相片/修改圖釘樣式使用）
      */
     function fallbackToWebPinEdit() {
+        markIntentionalEditAction(2000);
         clearNativeEditPollTimer();
         helperState.webPinEditAllowed = true;
         helperState.nativePinEditing = false;
@@ -4656,8 +4916,10 @@
          * Phase 3 規範方法：啟動「新增標記 (插針)」工具
          */
         activateAddMarkerTool: function () {
+            markIntentionalEditAction(3500);
             var ok = this.triggerAction('addMarkerTool');
             if (ok) {
+                markIntentionalEditAction(3500);
                 helperState.activeTool = 'addMarker';
                 reportActiveToolState();
             }
@@ -4709,6 +4971,7 @@
          * Phase 3 規範方法：一鍵點擊搜尋結果的「新增至地圖 (#addtomap-button)」按鈕
          */
         clickAddToMap: function () {
+            markIntentionalEditAction(3500);
             if (helperState.drawerOpen) {
                 this.setDrawerOpen(false);
             }
@@ -4717,35 +4980,45 @@
                 console.warn('[MyGMap] clickAddToMap: #addtomap-button not found or not visible');
                 return false;
             }
-            return simulateClick(addBtn);
+            var ok = simulateClick(addBtn);
+            markIntentionalEditAction(3500);
+            return ok;
         },
 
         /**
          * Phase 3 規範方法：觸發網頁「復原 (Undo)」
          */
         triggerUndo: function () {
+            markIntentionalEditAction(3500);
             if (helperState.drawerOpen) {
                 this.setDrawerOpen(false);
             }
             var undoEl = findElement('undoTool');
             if (undoEl && simulateClick(undoEl)) {
+                markIntentionalEditAction(3500);
                 return true;
             }
-            return dispatchCtrlShortcut('z', 90);
+            var shortcutOk = dispatchCtrlShortcut('z', 90);
+            markIntentionalEditAction(3500);
+            return shortcutOk;
         },
 
         /**
          * Phase 3 規範方法：觸發網頁「重做 (Redo)」
          */
         triggerRedo: function () {
+            markIntentionalEditAction(3500);
             if (helperState.drawerOpen) {
                 this.setDrawerOpen(false);
             }
             var redoEl = findElement('redoTool');
             if (redoEl && simulateClick(redoEl)) {
+                markIntentionalEditAction(3500);
                 return true;
             }
-            return dispatchCtrlShortcut('y', 89);
+            var shortcutOk = dispatchCtrlShortcut('y', 89);
+            markIntentionalEditAction(3500);
+            return shortcutOk;
         },
 
         /** 同步 Android 端傳入的完整狀態並強制回報目前頁面模式 */
@@ -4774,6 +5047,13 @@
             reportInspectModeState();
             reportActiveToolState();
             reportSelectedPinStateIfChanged(true);
+            if (isMyMapsEditPage()) {
+                if (helperState.lastUndoEnabledState === null) {
+                    helperState.lastUndoEnabledState = isUndoButtonEnabled();
+                }
+            } else {
+                helperState.lastUndoEnabledState = null;
+            }
             return {
                 isEditorPage: isEditor,
                 mobileMode: helperState.mobileMode,
@@ -4810,7 +5090,14 @@
 
         /** Phase 17：穿透外層 Wrapper 解析並點擊真正內層 Closure 按鈕 */
         resolveClickableButton: resolveClickableButton,
-        clickInfoWindowControl: clickInfoWindowControl
+        clickInfoWindowControl: clickInfoWindowControl,
+
+        /** Phase 18：編輯模式誤移偵測與刻意編輯視窗控制 */
+        markIntentionalEditAction: markIntentionalEditAction,
+        checkAccidentalEditAfterInteraction: checkAccidentalEditAfterInteraction,
+        isUndoButtonEnabled: isUndoButtonEnabled,
+        isMyMapsEditPage: isMyMapsEditPage,
+        isMyMapsViewerPage: isMyMapsViewerPage
     };
 
     /**
@@ -4865,6 +5152,11 @@
                 if (Math.sqrt(dx * dx + dy * dy) > 16) {
                     isTap = false;
                     lastDragEndedAt = now;
+                    helperState.lastMapDragEndedAt = now;
+                    if (isMyMapsEditPage()) {
+                        setTimeout(function () { checkAccidentalEditAfterInteraction(); }, 350);
+                        setTimeout(function () { checkAccidentalEditAfterInteraction(); }, 900);
+                    }
                 }
             }
             pinTapStart = null;
@@ -4874,6 +5166,28 @@
                 scheduleSelectedPinStateChecks();
             }
         }, { capture: true, passive: true });
+        var mouseDragStart = null;
+        document.addEventListener('mousedown', function (e) {
+            if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+                mouseDragStart = { x: e.clientX, y: e.clientY };
+            }
+        }, true);
+        document.addEventListener('mouseup', function (e) {
+            if (mouseDragStart && e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+                var mdx = e.clientX - mouseDragStart.x;
+                var mdy = e.clientY - mouseDragStart.y;
+                if (Math.sqrt(mdx * mdx + mdy * mdy) > 16) {
+                    var nowMs = Date.now();
+                    lastDragEndedAt = nowMs;
+                    helperState.lastMapDragEndedAt = nowMs;
+                    if (isMyMapsEditPage()) {
+                        setTimeout(function () { checkAccidentalEditAfterInteraction(); }, 350);
+                        setTimeout(function () { checkAccidentalEditAfterInteraction(); }, 900);
+                    }
+                }
+            }
+            mouseDragStart = null;
+        }, true);
         document.addEventListener('load', function (e) {
             if (e && e.target && e.target.tagName === 'IMG' && isInsideInfoOrDetailCard(e.target)) {
                 scheduleSelectedPinStateChecks();
@@ -4919,6 +5233,7 @@
                 reportPageModeIfNeeded(false);
                 scheduleMapResizeIfNeeded(false);
                 reportSelectedPinStateIfChanged(false);
+                checkAccidentalEditAfterInteraction();
             }, 350);
         });
 
@@ -4937,4 +5252,8 @@
     reportPageModeIfNeeded(true);
     scheduleMapResizeIfNeeded(false);
     reportSelectedPinStateIfChanged(false);
+    // Phase 18：初始化編輯頁 Undo 狀態基線（初次載入不觸發誤報）
+    if (isMyMapsEditPage() && helperState.lastUndoEnabledState === null) {
+        helperState.lastUndoEnabledState = isUndoButtonEnabled();
+    }
 })();

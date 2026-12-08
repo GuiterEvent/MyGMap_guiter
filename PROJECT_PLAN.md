@@ -243,6 +243,20 @@ MyGMap_guiter/
        - 若逾時仍卡在編輯模式，回報 `ok: false` 明確錯誤提示，並在安全處置下避免地圖被鎖死回彈。
     4. **建立/強化 `scripts/test_inject_dom.mjs` 並強制通過三道自測關卡**：
        - 建立（若尚未存在）或強化 `scripts/test_inject_dom.mjs`，加入「巢狀 Wrapper 儲存按鈕（僅點擊內層 `[role="button"]` 才觸發儲存與退出編輯模式）」回歸測試，並親自執行通過 `node --check`、`node scripts/test_inject_dom.mjs` 與 `cmd /c build.bat test --no-explorer`（嚴禁打包 APK）。
+- [x] **Phase 18：POI 防誤移雙重防護 —— 預設「🔒 閱讀模式 (`viewer`) ↔ ✏️ 編輯模式 (`edit`)」一鍵切換 ＋ 編輯模式「⚠️ 誤移偵測與 ↩️ 立即復原」**
+  - **問題痛點與架構設計**：
+    1. **第一道防線：點進地圖預設進入「🔒 閱讀模式 (`viewer`)」，100% 物理防誤移 (`MyMapWebViewClient.kt` & `MyMapScreen.kt`)**：
+       - 在 `MyMapWebViewClient` 新增純網址工具函式：`isMyMapsEditUrl(url)`、`isMyMapsViewerUrl(url)`、`buildMyMapsModeUrl(url, toEditMode)`（支援保留多帳號前綴 `/u/\d+/`、`mid`、`ll`、`z`、`hl` 等查詢參數，在 `/edit` 與 `/viewer` 之間無損轉換）。
+       - 新增閱讀保護狀態（預設開啟 `readOnlyModeEnabled = true`，依當前地圖 `mid` 追蹤是否已解鎖編輯 `unlockedEditMid`）：當使用者從地圖列表 (`/maps/d/`) 點開地圖進入 `/maps/d/edit?mid=...` 且尚未解鎖編輯時，於 `shouldOverrideUrlLoading`（及 `onCreateWindow`）自動將其轉向 `/maps/d/viewer?mid=...`（官方唯讀模式，所有圖釘 100% 物理不可拖曳！）。
+       - 在 `TopStatusHeader` 提供醒目可點擊的狀態切換膠囊：**`🔒 閱讀模式`**（點擊一鍵切為 `✏️ 編輯模式`）↔ **`✏️ 編輯模式`**（點擊一鍵切回 `🔒 閱讀模式`），切換時自動從目前網址與 `extractNavigationContext()` 保留 `mid`、`ll` 與 `z` 縮放倍率，確保畫面停在原位。
+       - 在閱讀模式下若使用者點擊需要編輯權限的操作（底部「📌 插針」、右下角「📍 標記目前位置」或 `SelectedPinBottomCard` 的「✏️ 編輯」），自動引導／一鍵切換至 `✏️ 編輯模式`（並顯示清楚 Toast 提示），避免使用者困惑。
+       - 確保 `/maps/d/viewer` 模式下圖層抽屜與 POI 檢視（含 `SelectedPinBottomCard`、導航、街景、複製座標）皆運作順暢，且絕不把 `/viewer` 獨有的 POI 詳情面板隱藏掉卻沒顯示原生卡。
+    2. **第二道防線：編輯模式下即時「⚠️ 誤移偵測 ＋ ↩️ 立即復原」浮動提示條 (`assets/inject_script.js`、`MyMapJsBridge.kt` & `MyMapScreen.kt`)**：
+       - 在 `inject_script.js` 新增 `markIntentionalEditAction(durationMs)`：每當我們自己的原生編輯 (`saveNativePinEdit` / `deleteSelectedPin`)、GPS 自動打卡 (`addGpsPinToMap`)、搜尋加入地圖 (`clickAddToMap`)、主動復原/重做 (`triggerUndo` / `triggerRedo`) 或主動插針模式 (`activateAddMarkerTool`) 執行時，標記一段時間視窗（如 `3500ms`）為「刻意編輯動作」。
+       - 僅在編輯模式 (`/maps/d/edit`) 監控網頁 Undo 工具按鈕 (`findElement('undoTool')`) 是否由 disabled 轉為 enabled（或在畫布拖曳結束後發現 Undo 變為可用），若發生於非刻意編輯時間窗內，透過 `window.AndroidBridge.onAccidentalEditDetected(reason)` 通知 Android！
+       - 在 `MyMapScreen.kt` 顯示醒目但不擋路的 **`AccidentalEditUndoBanner`**（「⚠️ 偵測到標記可能被移動或修改」＋ **[↩️ 立即復原]** ＋ **[✕]**，6 秒後自動收合），一鍵呼叫 `WebViewInjector.triggerUndo(wv)` 立即復原！
+    3. **回歸測試與三道強制自測關卡**：
+       - 在 `UserAgentStrategyTest.kt` / `MapExportAndIntentHelperTest.kt` 補齊 `buildMyMapsModeUrl`（`edit` ↔ `viewer` 保留 `/u/0/`、`mid`、`ll`、`z`）單元測試；在 `scripts/test_inject_dom.mjs` 補齊誤移偵測與刻意編輯抑制回歸測試，並全數通過三道自動自測關卡（嚴禁打包 APK）。
 
 ---
 
@@ -749,3 +763,31 @@ MyGMap_guiter/
   1. `node --check app/src/main/assets/inject_script.js`：**PASS**（exit code 0，JS 語法零錯誤）。
   2. `node scripts/test_inject_dom.mjs`：**PASS**（**7/7 passed, 0 failed**）。
   3. `cmd /c .\build.bat test --no-explorer`（`gradlew testDebugUnitTest`，使用純開源 Eclipse Adoptium Temurin 21.0.13）：**PASS**（`BUILD SUCCESSFUL`，版本維持 `v1.0.11 (versionCode=12)`，未執行 APK 打包）。
+
+### Phase 18 交接紀錄
+- **狀態**：已完成 (`[x]`)
+- **已建立/修改檔案**：
+  - `app/src/main/java/com/guiterevent/mygmap/webview/MyMapWebViewClient.kt`：
+    - 於 `Companion` 新增純 JVM 可測工具函式：`isMyMapsEditUrl(url)`、`isMyMapsViewerUrl(url)`、`isMyMapsHomeListUrl(url)` 與 `buildMyMapsModeUrl(currentUrl, toEditMode, overrideLat, overrideLng)`（精準保留多帳號前綴 `/maps/d/u/\d+/`、`mid`、`hl`、`z`、`ll`，支援覆寫有效中心座標 `ll`，對 `/maps/d/` 首頁與 `/maps/d/kml` 匯出網址安全回傳 `null`）。
+    - 新增閱讀保護狀態 `isReadOnlyDefaultEnabled: Boolean = true`、`unlockedEditMid: String? = null` 與 `resolveReadOnlyProtectedUrl(url)`：於 `shouldOverrideUrlLoading`（MainFrame GET）與 `loadUrlWithLockedUa`（涵蓋 `onCreateWindow` 新分頁點選地圖卡）中，自動將尚未解鎖編輯的 `/maps/d/.../edit?mid=...` 轉導至官方唯讀 `/viewer` 網址以 100% 物理防止 POI 誤拖移；回到地圖列表首頁 (`/maps/d/` 不含 `mid`) 時於 `shouldOverrideUrlLoading`、`loadUrlWithLockedUa` 與 `onPageStarted` 自動重設 `unlockedEditMid = null`，全程不攔截 `/maps/d/kml` 與 OAuth 登入單向 UA 鎖定流程。
+  - `app/src/main/java/com/guiterevent/mygmap/webview/MyMapJsBridge.kt`：
+    - 新增 `@JavascriptInterface fun onAccidentalEditDetected(reason: String?)` 與主執行緒回呼 `onAccidentalEditDetectedCallback: (String) -> Unit`。
+  - `app/src/main/assets/inject_script.js`：
+    - 新增 `isMyMapsEditPage()` / `isMyMapsViewerPage()` 精準區分 `/edit` 與 `/viewer`；確認 `/viewer` 下 `extractSelectedPinUiState()` 仍可正常擷取 `.gm-style-iw` 並提供原生 `SelectedPinBottomCard`（且 `inject_style.css` 不誤隱藏非 `.gm-style-iw` / `#map-infowindow-container` 之詳情面板）。
+    - 於 `helperState` 新增 `intentionalEditUntil`、`lastUndoEnabledState`、`lastMapDragEndedAt`、`lastAccidentalEditReportedAt`。
+    - 新增並於 `window.MyGMapHelper` 公開 `markIntentionalEditAction(durationMs)`（預設 `3500ms`）、`isUndoButtonEnabled()`（檢查 `findElement('undoTool')` 之 `aria-disabled`、`disabled` 與 `.goog-toolbar-button-disabled`）與 `checkAccidentalEditAfterInteraction()`（僅於 `/maps/d/edit` 監控 Undo 由 `false -> true` 轉換；在刻意編輯視窗、原生編輯、原網頁編輯與插針模式下自動抑制並同步基線，否則呼叫 `AndroidBridge.onAccidentalEditDetected('undo_became_available')`）。
+    - 於所有主動編輯動作開頭與結尾呼叫 `markIntentionalEditAction`：`saveNativePinEdit`、`deleteSelectedPin`、`addGpsPinToMap`、`clickAddToMap`、`activateAddMarkerTool`、`triggerUndo`、`triggerRedo`（及 `cancelNativePinEdit` / `fallbackToWebPinEdit`）；並於觸控/滑鼠拖曳結束後 `350ms`、`900ms` 與節流 `MutationObserver` 中呼叫 `checkAccidentalEditAfterInteraction()`。
+  - `app/src/main/java/com/guiterevent/mygmap/ui/MyMapScreen.kt`：
+    - 維護 `isReadOnlyViewerMode`、`isWritableEditorMode` 與 `switchMapReadEditMode(toEditMode, customToastMessage)`（透過 `extractNavigationContext` 取得最新 `pageUrl`、`mid` 與中心座標，更新 `unlockedEditMid` 後以 `buildMyMapsModeUrl` 無損切換並重置暫態 UI 狀態）。
+    - 升級 `TopStatusHeader`：於閱讀模式顯示青綠色可點擊膠囊 **`🔒 閱讀模式`**、於編輯模式顯示琥珀橘色可點擊膠囊 **`✏️ 編輯模式`**（列表頁維持 `📋 地圖列表頁`）。
+    - 實作閱讀保護模式無縫銜接：`SelectedPinBottomCard` 編輯鈕於閱讀模式顯示 **`🔓 編輯`**，點擊它或底部「📌 插針」均自動切換為編輯模式並顯示 Toast 提示；右下方「📍 標記目前位置」FAB 於 `🔒 閱讀模式` 自動隱藏，釋放更清爽的地圖閱讀視野。
+    - 新增 `AccidentalEditUndoBanner`（琥珀色警示卡片：**「⚠️ 偵測到標記可能被移動或修改」** ＋ **[↩️ 立即復原]** ＋ **[✕]**，6 秒後透過 `LaunchedEffect` 自動收合），點擊復原立即呼叫 `WebViewInjector.triggerUndo(wv)` 並顯示 Toast。
+  - `app/src/main/assets/inject_style.css` & `app/src/main/assets/inject_script.js`（實機回饋補丁 —— 修復 `/maps/d/viewer` 閱讀模式圖層預設滿版展開關不掉）：
+    - 根因：Google 我的地圖 `/viewer` 的左側圖層清單 ID 為 `#legendPanel`（而非編輯頁的 `#featurelist-pane`），且在窄螢幕 (`width=device-width`) 下會自動撐滿 `100vw`，原本 `maxPanelWidth = Math.min(380, viewportWidth * 0.88)` 會漏抓它；此外抽屜收合時 CSS 套用 `visibility: hidden`，導致 `findLayerPanelByHeuristic()` 下一次 `MutationObserver` 重掃時 `isElementUsable(existingTagged)` 回傳 `false` 而誤刪 `data-mygmap-role="layer-panel"` 讓圖層面板反彈打開。
+    - 修復：在 `inject_style.css` 直接將 `#legendPanel` 納入所有抽屜樣式（預設 `translateX(-105%)` 收合、展開時 `display: block !important` 與 `touch-action: pan-y !important`），並新增 `body.mygmap-mobile-mode.mygmap-viewer-mode` 強制地圖畫布 (`[data-mygmap-role="map-canvas"]` / `#map-canvas` / `#map_canvas`) 為 `position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; visibility: visible; z-index: 1` 且保護 `map-canvas-ancestor` 祖先鏈不被隱藏；在 `inject_script.js` 強化 `canAssignRole('layer-panel', el)` 黃金防呆（任何非 `#featurelist-pane`/`#legendPanel` 的外層或啟發式候選節點，**必須先確認畫面上已存在獨立地圖畫布 `findMapCanvasElement()` 且候選節點絕不包含它**，徹底杜絕在 `.gm-style` 非同步掛載前誤將共用頁面根容器標記為 `layer-panel` 而造成整頁白屏），同時擴充 `findMapCanvasElement()` 與 `containsMapOrEditorRoot()` 支援 `#map_canvas`、`#map`、`[aria-label="地圖"]`/`[aria-label="Map"]`，於 `/viewer` 載入後分兩階段（`120ms` + `420ms`）派發 `resize` 觸發圖磚重繪，並嚴格保護 `#featurecardPanel` 納入 `findInfoWindowContainer()` 支援閱讀模式點選 POI 彈出原生 `SelectedPinBottomCard`。
+  - `app/src/test/java/com/guiterevent/mygmap/UserAgentStrategyTest.kt`、`app/src/test/java/com/guiterevent/mygmap/JsBridgeAndAssetsTest.kt`、`scripts/test_inject_dom.mjs`：
+    - 新增 `isMyMapsEditUrl` / `isMyMapsViewerUrl` / `isMyMapsHomeListUrl` / `buildMyMapsModeUrl` JVM 單元測試、Phase 18 資產斷言（含 `#legendPanel` 與 `isOrContainsFeatureCardPanel`），以及 6 組 Phase 18 DOM 回歸測試（第 8～13 題，涵蓋誤移偵測、刻意編輯抑制、`/viewer` 隔離、`#legendPanel` 預設收合與二次重掃防反彈、`#featurecardPanel` 擷取、無 ID 滿版側欄保底，以及 `.gm-style` 非同步掛載前防誤藏根容器白屏測試）。
+- **驗證結果與注意事項（三道自動自測關卡全數 PASS，未打包 APK、未進版）**：
+  1. `node --check app/src/main/assets/inject_script.js`：**PASS**（exit code 0，JS 語法零錯誤）。
+  2. `node scripts/test_inject_dom.mjs`：**PASS**（**13/13 passed, 0 failed**）。
+  3. `cmd /c build.bat test --no-explorer`（`gradlew testDebugUnitTest`，使用純開源 Eclipse Adoptium Temurin 21.0.13）：**PASS**（`BUILD SUCCESSFUL in 7s`，未執行 APK 打包）。

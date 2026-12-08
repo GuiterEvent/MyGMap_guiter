@@ -10,17 +10,21 @@
 1. **🔐 突破 Google OAuth `403 disallowed_useragent` 限制與登入持久化**
    - 智慧識別 `accounts.google.com` 登入流程與 `google.com/maps/d` 編輯流程，動態切換淨化版 Chrome UA 與完整桌面版 Chrome UA。
    - 支援第一方與第三方 Cookie 即時 `flush()` 寫入磁碟，登入一次即可長久保持工作階段。
-2. **🗂️ 左側圖層面板抽屜化 & 原生單手底部工具列 (`BottomActionBar`)**
-   - 預設將佔用畫面的左側圖層面板 (`#featurelist-pane`) 收合為滑出式抽屜，釋放 **100% 全螢幕地圖視野**。
-   - 底部提供 `48dp+` 大尺寸原生按鈕：**🗂️ 圖層**、**🔍 搜尋**、**📌 插針**、**🏠 列表**、**⚙️ 模式**。
-3. **📍 殺手級功能：一鍵新增目前 GPS 位置（全自動打卡狀態機）**
-   - 點擊右下方懸浮按鈕 **「📍 標記目前位置」**，自動透過 `FusedLocationProviderClient` 與原生 `LocationManager` 雙重備援取得高精準度經緯度。
+2. **🛡️ POI 防誤移雙重防護（預設 🔒 閱讀模式 ↔ ✏️ 編輯模式 ＋ 誤移即時復原）**
+   - 從地圖列表點進地圖時**預設進入官方唯讀 `🔒 閱讀模式 (/maps/d/viewer)`**，所有 POI 100% 物理不可拖曳，避免滑地圖時誤移標記。
+   - 點擊頂部可互動膠囊 **`🔒 閱讀模式` ↔ `✏️ 編輯模式`** 即可一鍵無損切換（自動保留 `mid`、中心座標 `ll` 與縮放 `z`）。
+   - 編輯模式下若偵測到非刻意編輯動作（如誤拖動 POI），頂部立即彈出 **「⚠️ 偵測到標記可能被移動或修改 — [↩️ 立即復原]」** 警示橫幅一鍵還原。
+3. **🗂️ 左側圖層面板抽屜化 & 原生單手底部工具列 (`BottomActionBar`)**
+   - 同時相容編輯頁 (`#featurelist-pane`) 與閱讀頁 (`#legendPanel`)，預設收合為滑出式抽屜，釋放 **100% 全螢幕地圖視野**。
+   - 底部提供 `48dp+` 大尺寸原生按鈕：**🗂️ 圖層**、**🔍 搜尋**、**📌 插針**、**🏠 列表**、**⚙️ 模式**；點選 POI 彈出原生 Material 3 底部快捷卡 (`SelectedPinBottomCard`) 與原生編輯對話框 (`EditPinDialog`)。
+4. **📍 殺手級功能：一鍵新增目前 GPS 位置（全自動打卡狀態機）**
+   - 編輯模式下點擊右下方懸浮按鈕 **「📍 標記目前位置」**（閱讀模式自動隱藏以保持清爽視野），透過 `FusedLocationProviderClient` 與原生 `LocationManager` 雙重備援取得高精準度經緯度。
    - 輸入自訂「地點名稱」與「備註說明」後，由 `MutationObserver` 自動執行 **Step 1 確認圖層並搜尋座標 ➔ Step 2 自動點擊「新增至地圖」➔ Step 3 自動填入氣泡窗標題與備註並點擊儲存**（附帶剪貼簿自動複製保底機制）。
-4. **🗺️ 一鍵跳轉官方 Google Maps App 導航 / 查看街景 / 載入雲端地圖**
-   - 自動從目前網址提取 `mid`（地圖 ID）與 `ll`（地圖中心），或從目前選取的圖釘氣泡窗 / 搜尋框提取座標，直接喚起手機內的官方 **Google Maps App (`com.google.android.apps.maps`)** 執行路線導航、查看 360° 街景或載入雲端圖資（未安裝時自動降級以外部瀏覽器開啟）。
-5. **📥 支援 KML / KMZ 匯出與系統 `DownloadManager` 下載**
+5. **🗺️ 一鍵跳轉官方 Google Maps App 導航 / 查看街景 / 載入雲端地圖**
+   - 自動從目前網址提取 `mid`（地圖 ID）與 `ll`（地圖中心），或優先採用氣泡窗官方 `placeUrl` 與高精準 `!3d!4d` 座標，直接喚起手機內的官方 **Google Maps App (`com.google.android.apps.maps`)** 執行路線導航、查看 360° 街景或載入雲端圖資（未安裝時自動降級以外部瀏覽器開啟）。
+6. **📥 支援 KML / KMZ 匯出與系統 `DownloadManager` 下載**
    - 完整實作 `WebView.setDownloadListener`，同步帶入 `CookieManager` 認證 Cookie 與 `User-Agent`，自動解析 `Content-Disposition` 檔名（支援 UTF-8 中文檔名，預設副檔名為 `.kmz` 或 `.kml`），將圖資匯出儲存至手機系統 `Downloads`（下載）資料夾。
-6. **🖥️ 原生排版逃生門 (CSS Bypass) & 🎯 開發者 DOM 探測工具**
+7. **🖥️ 原生排版逃生門 (CSS Bypass) & 🎯 開發者 DOM 探測工具**
    - 當開啟官方共用設定或匯入對話框時，可隨時一鍵切換回「🖥️ 原始桌面排版」。
    - 內建「🔍 DOM 探測除錯模式」，點擊網頁任意元素即可檢視並複製其推薦 CSS Selector 與完整屬性 JSON。
 
@@ -118,6 +122,8 @@ build.bat --bootstrap-jdk
 
 | 功能項目 | 操作方式 |
 | :--- | :--- |
+| **🔒 閱讀模式 ↔ ✏️ 編輯模式切換** | 點進地圖預設為防誤移的 **「🔒 閱讀模式」**；點擊頂部狀態列的模式膠囊（或在閱讀模式下點擊 POI 卡片的 **「🔓 編輯」**／底部 **「📌 插針」**）即可一鍵切換至 **「✏️ 編輯模式」**，並保留目前位置與縮放倍率。 |
+| **⚠️ 編輯模式誤移立即復原** | 在編輯模式下若滑動地圖時誤拖動 POI，頂部會自動彈出琥珀色警示條，點擊 **「↩️ 立即復原」** 即可一鍵還原。 |
 | **🗂️ 展開 / 收合圖層抽屜** | 點擊底部工具列最左側的 **「🗂️ 圖層」** 按鈕，或點擊抽屜展開後的右側半透明遮罩（亦支援在遮罩上向左滑動收合）。 |
 | **🔍 快速搜尋地點並加入地圖** | 點擊底部 **「🔍 搜尋」** 輸入關鍵字或座標送出；點選地圖上的綠色搜尋圖釘後，點擊底部浮動面板的 **「➕ 加入地圖」** 即可一鍵加入當前圖層。 |
 | **📌 手動插針模式** | 點擊底部 **「📌 插針」** 啟動新增標記工具，直接點擊地圖任意處放置圖釘；點擊頂部琥珀色橫幅的 **「🖐️ 手型選取/平移」**（或按手機返回鍵）可隨時退回平移模式。 |
@@ -137,22 +143,27 @@ MyGMap_guiter/
 ├── dist/
 │   ├── MyGMap-debug.apk             # 一鍵編譯完成後自動覆蓋更新之最新 APK 檔案
 │   └── MyGMap-debug-v<版本>.apk     # 依版本號封存歸檔之歷史 APK (Release 為 MyGMap-release-v<版本>.apk)
-├── PROJECT_PLAN.md                  # 專案七階段開發藍圖與 AI 交接紀錄
+├── PROJECT_PLAN.md                  # 專案完整開發藍圖 (Phase 1~18) 與 AI 交接紀錄
+├── RELEASE_NOTES.md                 # 各版本更新日誌
+├── PROMPTS_GUIDE.md                 # 各階段 AI 開發提示詞參考指南
 ├── README.md                        # 專案編譯與手機版操作說明文件
+├── scripts/
+│   └── test_inject_dom.mjs          # 純開源 Node.js 真實 DOM 行為回歸測試套件
 └── app/src/main/
     ├── AndroidManifest.xml          # 網路、GPS 定位、下載與外部 Google Maps 套件查詢設定
     ├── assets/
-    │   ├── inject_style.css         # 行動版抽屜化、觸控熱區放大、手勢防衝突與逃生門樣式
-    │   └── inject_script.js         # 多重容錯 DOM 搜尋器、Closure 事件模擬、GPS 打卡狀態機與導航資訊提取
+    │   ├── inject_style.css         # 行動版抽屜化、/viewer 滿版地圖、觸控熱區與逃生門樣式
+    │   └── inject_script.js         # 多重容錯 DOM 搜尋器、誤移偵測、Closure 事件模擬與 GPS 打卡狀態機
     └── java/com/guiterevent/mygmap/
         ├── MainActivity.kt                  # App 進入點與 Cookie 持久化生命週期管理
         ├── location/LocationHelper.kt       # FusedLocation + LocationManager 雙重備援高精準度定位
         ├── ui/
-        │   ├── MyMapScreen.kt               # 主畫面 (WebView + 狀態列 + 底部工具列 + 離線防呆 + 手勢防衝突)
+        │   ├── MyMapScreen.kt               # 主畫面 (WebView + 模式切換狀態列 + 誤移復原橫幅 + 底部工具列 + POI 快捷卡)
+        │   ├── EditPinDialog.kt             # 原生 Material 3「✏️ 編輯地點」對話框
         │   ├── BottomActionBar.kt           # 單手操作底部工具列、快速搜尋與 Google Maps 跳轉對話框
         │   └── QuickPinDialog.kt            # 快速標記目前 GPS 位置對話框與自動化進度橫幅
         └── webview/
-            ├── MyMapWebViewClient.kt        # 動態 User-Agent 偽裝、Cookie Flush 與網路連線檢查
+            ├── MyMapWebViewClient.kt        # 單向 UA 鎖定、預設閱讀模式攔截、Cookie Flush 與網路檢查
             ├── MyMapJsBridge.kt             # @JavascriptInterface (window.AndroidBridge) 雙向通訊
             ├── WebViewInjector.kt           # 模組化 CSS/JS 讀取快取與 JS API 呼叫封裝
             └── MapExportAndIntentHelper.kt  # Google Maps App 導航/街景 Intent 跳轉與 KML/KMZ DownloadManager 處理器

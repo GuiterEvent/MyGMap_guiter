@@ -126,7 +126,8 @@ class MyMapJsBridge(
     private val onExternalNavigationRequestedCallback: (targetUrl: String?, contextJson: String?) -> Unit = { _, _ -> },
     private val onSelectedPinStateChangedCallback: (SelectedPinInfo) -> Unit = {},
     private val onPinEditFormReadyCallback: (PinEditFormState) -> Unit = {},
-    private val onPinEditResultCallback: (PinEditResult) -> Unit = {}
+    private val onPinEditResultCallback: (PinEditResult) -> Unit = {},
+    private val onAccidentalEditDetectedCallback: (reason: String) -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -622,6 +623,19 @@ class MyMapJsBridge(
         val parsed = parsePinEditResult(resultJson)
         mainHandler.post {
             onPinEditResultCallback(parsed)
+        }
+    }
+
+    /**
+     * Phase 18：由 `inject_script.js` 的 `checkAccidentalEditAfterInteraction()` 呼叫，
+     * 當編輯模式下偵測到非刻意編輯導致 Undo 按鈕轉為可用（例如誤拖動 POI）時通知 Android 顯示復原警示橫幅。
+     */
+    @JavascriptInterface
+    fun onAccidentalEditDetected(reason: String?) {
+        val safeReason = reason?.trim().orEmpty().ifBlank { "undo_became_available" }
+        Log.w(TAG, "onAccidentalEditDetected -> reason=$safeReason")
+        mainHandler.post {
+            onAccidentalEditDetectedCallback(safeReason)
         }
     }
 }

@@ -81,6 +81,14 @@ class MyMapWebViewClient(
     @Volatile
     private var currentUaMode: UserAgentMode = initialUaMode
 
+    /** Phase 18：是否預設以 Google 官方唯讀 /viewer 模式開啟地圖（100% 物理防止 POI 誤拖移） */
+    @Volatile
+    var isReadOnlyDefaultEnabled: Boolean = true
+
+    /** Phase 18：使用者已主動解鎖編輯模式的地圖 mid（返回地圖列表首頁時自動重設為 null） */
+    @Volatile
+    var unlockedEditMid: String? = null
+
     // 記錄最近一次白屏自動重載時間戳，避免離線或異常時陷入無限重載迴圈
     private var lastBlankRecoveryTimestampMs: Long = 0L
 
@@ -316,6 +324,115 @@ class MyMapWebViewClient(
         }
 
         /**
+         * Phase 18：判斷是否為 Google 我的地圖「編輯頁」網址（`/maps/d/(u/\d+/)?edit` 且帶有 `mid=` 參數）
+         */
+        fun isMyMapsEditUrl(url: String?): Boolean {
+            if (!isMyMapsUrl(url)) return false
+            val (_, path) = parseHostAndPath(url) ?: return false
+            if (!Regex("^/maps/d/(?:u/\\d+/)?edit/?$", RegexOption.IGNORE_CASE).matches(path)) {
+                return false
+            }
+            return !MapExportAndIntentHelper.extractMidFromUrl(url).isNullOrBlank()
+        }
+
+        /**
+         * Phase 18：判斷是否為 Google 我的地圖「官方唯讀檢視頁」網址（`/maps/d/(u/\d+/)?viewer` 且帶有 `mid=` 參數）
+         */
+        fun isMyMapsViewerUrl(url: String?): Boolean {
+            if (!isMyMapsUrl(url)) return false
+            val (_, path) = parseHostAndPath(url) ?: return false
+            if (!Regex("^/maps/d/(?:u/\\d+/)?viewer/?$", RegexOption.IGNORE_CASE).matches(path)) {
+                return false
+            }
+            return !MapExportAndIntentHelper.extractMidFromUrl(url).isNullOrBlank()
+        }
+
+        /**
+         * Phase 18：判斷是否為 Google 我的地圖「列表首頁」（`/maps/d/` 不含 `mid=`，且排除 `/kml`、`/edit`、`/viewer`）
+         */
+        fun isMyMapsHomeListUrl(url: String?): Boolean {
+            if (!isMyMapsUrl(url)) return false
+            val (_, path) = parseHostAndPath(url) ?: return false
+            if (Regex("^/maps/d/(?:u/\\d+/)?(?:kml|edit|viewer|embed)(?:/|$)", RegexOption.IGNORE_CASE).containsMatchIn(path)) {
+                return false
+            }
+            return MapExportAndIntentHelper.extractMidFromUrl(url).isNullOrBlank()
+        }
+
+        /**
+         * Phase 18：在 Google 我的地圖 `/edit` 與 `/viewer` 模式網址之間無損轉換：
+         * - 若非帶有 `mid=` 的 Google 我的地圖地圖頁網址（例如 `/maps/d/` 首頁或 `/maps/d/kml` 匯出連結），回傳 `null`
+         * - 精準保留多帳號前綴（如 `/maps/d/u/0/` 或 `/maps/d/`）與 `mid`、`hl`、`z`、`ll` 等查詢參數
+         * - 若傳入有效 `overrideLat`/`overrideLng`，將 `ll` 更新為最新中心座標；否則沿用原 `ll`
+         */
+        fun buildMyMapsModeUrl(
+            currentUrl: String,
+            toEditMode: Boolean,
+            overrideLat: Double? = null,
+            overrideLng: Double? = null
+        ): String? {
+            val trimmed = currentUrl.trim()
+            if (trimmed.isEmpty() || !isMyMapsUrl(trimmed)) return null
+
+            val mid = MapExportAndIntentHelper.extractMidFromUrl(trimmed)
+            if (mid.isNullOrBlank()) return null
+
+            val urlRegex = Regex("^(https?://[^/?#]+)([^?#]*)(?:\\?([^#]*))?(#.*)?$", RegexOption.IGNORE_CASE)
+            val urlMatch = urlRegex.find(trimmed) ?: return null
+            val origin = urlMatch.groupValues[1]
+            val path = urlMatch.groupValues[2]
+            val rawQuery = urlMatch.groupValues[3]
+            val fragment = urlMatch.groupValues[4]
+
+            val modePathRegex = Regex("^(/maps/d/(?:u/\\d+/)?)(edit|viewer|embed)/?$", RegexOption.IGNORE_CASE)
+            val pathMatch = modePathRegex.find(path) ?: return null
+            val prefix = pathMatch.groupValues[1]
+            val targetSegment = if (toEditMode) "edit" else "viewer"
+            val newPath = "$prefix$targetSegment"
+
+            val hasValidOverrideCoords = overrideLat != null &&
+                overrideLng != null &&
+                com.guiterevent.mygmap.location.LocationHelper.isValidLatLng(overrideLat, overrideLng)
+            val overrideLlValue = if (hasValidOverrideCoords) {
+                MapExportAndIntentHelper.formatHighPrecisionLatLng(overrideLat!!, overrideLng!!)
+            } else {
+                null
+            }
+
+            val queryParts = if (rawQuery.isNotBlank()) {
+                rawQuery.split("&").filter { it.isNotBlank() }.toMutableList()
+            } else {
+                mutableListOf()
+            }
+
+            if (overrideLlValue != null) {
+                var replacedLl = false
+                for (i in queryParts.indices) {
+                    val key = queryParts[i].substringBefore("=").lowercase()
+                    if (key == "ll") {
+                        queryParts[i] = "ll=$overrideLlValue"
+                        replacedLl = true
+                        break
+                    }
+                }
+                if (!replacedLl) {
+                    queryParts.add("ll=$overrideLlValue")
+                }
+            }
+
+            val rebuiltQuery = queryParts.joinToString("&")
+            return buildString {
+                append(origin)
+                append(newPath)
+                if (rebuiltQuery.isNotEmpty()) {
+                    append('?')
+                    append(rebuiltQuery)
+                }
+                append(fragment)
+            }
+        }
+
+        /**
          * Phase 9：判斷是否為「真正需要使用者輸入帳密的互動式登入頁」：
          * - 必須屬於 `isGoogleAuthUrl(url) == true`
          * - 且網址不得包含 `passive=true`、`passive=1209600`、`CheckCookie`、`SetSID`、
@@ -375,11 +492,14 @@ class MyMapWebViewClient(
                 webView.loadUrl(url)
                 return
             }
-            val targetUrl = if (isMyMapsUrl(url) && !hasGoogleSessionCookie()) {
+            val rawTargetUrl = if (isMyMapsUrl(url) && !hasGoogleSessionCookie()) {
                 GOOGLE_SERVICE_LOGIN_URL
             } else {
                 url
             }
+            // Phase 18：若透過 loadUrlWithLockedUa（如 onCreateWindow 新分頁點擊地圖卡）進入地圖頁，
+            // 同樣套用預設閱讀保護重寫，並在回到地圖列表首頁時重設 unlockedEditMid
+            val targetUrl = client.resolveReadOnlyProtectedUrl(rawTargetUrl) ?: rawTargetUrl
             when {
                 isMyMapsUrl(targetUrl) -> client.switchUaMode(webView, UserAgentMode.DESKTOP_EDITOR)
                 targetUrl == GOOGLE_SERVICE_LOGIN_URL && !hasGoogleSessionCookie() ->
@@ -616,6 +736,29 @@ class MyMapWebViewClient(
         return changed
     }
 
+    /**
+     * Phase 18：依據預設閱讀保護狀態 (`isReadOnlyDefaultEnabled` 與 `unlockedEditMid`) 決定是否應將 `/edit` 重寫為 `/viewer`：
+     * - 回到地圖列表首頁 (`/maps/d/` 不含 `mid`) 時自動重設 `unlockedEditMid = null`
+     * - 若啟用預設閱讀模式且目標為未解鎖之 `/edit` 網址，回傳對應 `/viewer` 網址；否則回傳 `null`（放行）
+     */
+    internal fun resolveReadOnlyProtectedUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        if (isMyMapsHomeListUrl(url)) {
+            if (unlockedEditMid != null) {
+                Log.d(TAG, "Returned to My Maps home list, resetting unlockedEditMid")
+                unlockedEditMid = null
+            }
+            return null
+        }
+        if (isReadOnlyDefaultEnabled && isMyMapsEditUrl(url)) {
+            val mid = MapExportAndIntentHelper.extractMidFromUrl(url)
+            if (!mid.isNullOrBlank() && mid != unlockedEditMid) {
+                return buildMyMapsModeUrl(url, toEditMode = false)
+            }
+        }
+        return null
+    }
+
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url ?: return false
         val url = uri.toString()
@@ -647,12 +790,20 @@ class MyMapWebViewClient(
 
         val isGetRequest = request.method.isNullOrBlank() || request.method.equals("GET", ignoreCase = true)
 
+        // Phase 18：若回到地圖列表首頁，自動重設解鎖狀態；若從列表點進未解鎖編輯的地圖，改寫為唯讀 /viewer 模式
+        val protectedViewerUrl = if (isGetRequest) resolveReadOnlyProtectedUrl(url) else null
+
         when (currentUaMode) {
             UserAgentMode.AUTH_CLEAN_CHROME -> {
                 // 登入階段：全程保持淨化行動版 UA（包含 CheckCookie / SetSID 等跳轉），
                 // 只有目標網址進入 Google 我的地圖時才單向切換為桌面版
                 if (isMyMapsUrl(url)) {
                     val changed = switchUaMode(view, UserAgentMode.DESKTOP_EDITOR)
+                    if (protectedViewerUrl != null) {
+                        Log.i(TAG, "Login completed, redirecting My Maps edit -> viewer (read-only): $protectedViewerUrl")
+                        view.loadUrl(protectedViewerUrl)
+                        return true
+                    }
                     if (changed && isGetRequest) {
                         Log.i(TAG, "Login completed, reloading My Maps with desktop UA: $url")
                         view.loadUrl(url)
@@ -661,6 +812,11 @@ class MyMapWebViewClient(
                 }
             }
             UserAgentMode.DESKTOP_EDITOR -> {
+                if (protectedViewerUrl != null) {
+                    Log.i(TAG, "Read-only default enabled, redirecting edit -> viewer: $protectedViewerUrl")
+                    view.loadUrl(protectedViewerUrl)
+                    return true
+                }
                 // 桌面階段：被動驗證 (passive / CheckCookie / SetSID ...) 重定向一律放行不切換，
                 // 只有在確定未登入且為互動式登入頁時才切回登入模式
                 if (!hasGoogleSessionCookie() && isInteractiveGoogleSignInUrl(url)) {
@@ -680,6 +836,10 @@ class MyMapWebViewClient(
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         // Phase 9：此處絕不改動 userAgentString 或 uaMode，避免載入過程中的模式閃爍
+        // Phase 18：若透過返回鍵或網頁導航回到地圖列表首頁，自動重設 unlockedEditMid
+        if (isMyMapsHomeListUrl(url)) {
+            unlockedEditMid = null
+        }
         onErrorReceived(null)
         onPageLoadingChanged(true)
         if (!url.isNullOrBlank() && !isBlankOrInvalidUrl(url) && !isChromeErrorUrl(url)) {

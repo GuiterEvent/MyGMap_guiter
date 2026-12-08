@@ -139,6 +139,7 @@ import com.guiterevent.mygmap.webview.PinEditFormState
 import com.guiterevent.mygmap.webview.SelectedPinInfo
 import com.guiterevent.mygmap.webview.WebViewInjector
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -218,6 +219,23 @@ fun MyMapScreen(
     var activeEditPinForm by remember { mutableStateOf<PinEditFormState?>(null) }
     var isSavingPinEdit by remember { mutableStateOf(false) }
     var isOpeningNativePinEdit by remember { mutableStateOf(false) }
+
+    // Phase 18：POI 防誤移雙重防護 —— 第一道（🔒 閱讀模式 /viewer ↔ ✏️ 編輯模式 /edit）與第二道（誤移即時復原警示條）
+    val isReadOnlyViewerMode = MyMapWebViewClient.isMyMapsViewerUrl(currentUrl)
+    val isWritableEditorMode = MyMapWebViewClient.isMyMapsEditUrl(currentUrl)
+    var showAccidentalEditBanner by remember { mutableStateOf(false) }
+    var accidentalEditTriggerSeq by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(showAccidentalEditBanner, accidentalEditTriggerSeq, isWritableEditorMode) {
+        if (!isWritableEditorMode) {
+            if (showAccidentalEditBanner) {
+                showAccidentalEditBanner = false
+            }
+        } else if (showAccidentalEditBanner) {
+            delay(6_000L)
+            showAccidentalEditBanner = false
+        }
+    }
 
     val activePinForCard = selectedPinInfo?.takeIf {
         it.visible && !it.isEditMode && activeEditPinForm == null && webError == null && !isOffline
@@ -415,7 +433,79 @@ fun MyMapScreen(
         }
     }
 
+    // Phase 18：在「🔒 閱讀模式 (/maps/d/viewer)」與「✏️ 編輯模式 (/maps/d/edit)」之間一鍵無損切換，
+    // 自動保留目前地圖 mid、最新中心座標 (ll) 與縮放倍率 (z)
+    fun switchMapReadEditMode(
+        toEditMode: Boolean,
+        customToastMessage: String? = null
+    ) {
+        val wv = webViewRef ?: return
+        val client = wv.webViewClient as? MyMapWebViewClient
+
+        fun applyModeSwitch(
+            sourceUrl: String,
+            extractedMid: String?,
+            overrideLat: Double?,
+            overrideLng: Double?
+        ) {
+            val effectiveMid = extractedMid?.takeIf { it.isNotBlank() }
+                ?: MapExportAndIntentHelper.extractMidFromUrl(sourceUrl)
+            val nextUrl = MyMapWebViewClient.buildMyMapsModeUrl(
+                currentUrl = sourceUrl,
+                toEditMode = toEditMode,
+                overrideLat = overrideLat,
+                overrideLng = overrideLng
+            )
+            if (nextUrl == null) {
+                Toast.makeText(
+                    context,
+                    "ℹ️ 請先進入任一張「我的地圖」再切換閱讀／編輯模式",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+
+            client?.unlockedEditMid = if (toEditMode) effectiveMid else null
+            selectedPinInfo = null
+            activeEditPinForm = null
+            isSavingPinEdit = false
+            isOpeningNativePinEdit = false
+            isAddMarkerMode = false
+            isDrawerOpen = false
+            showAccidentalEditBanner = false
+
+            MyMapWebViewClient.loadUrlWithLockedUa(wv, nextUrl)
+            val toastMsg = customToastMessage ?: if (toEditMode) {
+                "✏️ 已切換至編輯模式"
+            } else {
+                "🔒 已切換至閱讀保護模式（防誤移）"
+            }
+            Toast.makeText(context, toastMsg, Toast.LENGTH_SHORT).show()
+        }
+
+        WebViewInjector.extractNavigationContext(wv) { navInfo ->
+            val latestUrl = navInfo.pageUrl.takeIf { MyMapWebViewClient.isMyMapsUrl(it) }
+                ?: wv.url?.takeIf { MyMapWebViewClient.isMyMapsUrl(it) }
+                ?: currentUrl
+            val lat = navInfo.selectedPinLat ?: navInfo.mapCenterLat
+            val lng = navInfo.selectedPinLng ?: navInfo.mapCenterLng
+            applyModeSwitch(
+                sourceUrl = latestUrl,
+                extractedMid = navInfo.mid,
+                overrideLat = lat,
+                overrideLng = lng
+            )
+        }
+    }
+
     fun onMarkCurrentLocationClick() {
+        if (isReadOnlyViewerMode) {
+            switchMapReadEditMode(
+                toEditMode = true,
+                customToastMessage = "✏️ 目前為閱讀保護模式，已自動為您切換至編輯模式"
+            )
+            return
+        }
         if (isLocatingGps) return
         if (!LocationHelper.hasLocationPermission(context)) {
             pendingNativeGpsPinRequest = true
@@ -598,7 +688,12 @@ fun MyMapScreen(
                     currentUrl = currentUrl,
                     uaMode = uaMode,
                     isEditorPage = isEditorPage,
+                    isReadOnlyViewerMode = isReadOnlyViewerMode,
+                    isWritableEditorMode = isWritableEditorMode,
                     canGoBack = canGoBack,
+                    onToggleReadEditMode = { toEditMode ->
+                        switchMapReadEditMode(toEditMode = toEditMode)
+                    },
                     onBackClick = {
                         val wv = webViewRef
                         if (isDrawerOpen && wv != null) {
@@ -620,7 +715,9 @@ fun MyMapScreen(
                         isAddMarkerMode = false
                         activeSearchQuery = null
                         selectedPinInfo = null
+                        showAccidentalEditBanner = false
                         webViewRef?.let { wv ->
+                            (wv.webViewClient as? MyMapWebViewClient)?.unlockedEditMid = null
                             MyMapWebViewClient.loadUrlWithLockedUa(wv, MyMapWebViewClient.MY_MAPS_HOME_URL)
                         }
                     },
@@ -629,9 +726,30 @@ fun MyMapScreen(
                         webError = null
                         isAddMarkerMode = false
                         selectedPinInfo = null
+                        showAccidentalEditBanner = false
                         reloadOrRecover()
                     }
                 )
+
+                // Phase 18（第二道防線）：編輯模式下偵測到疑似誤移或非刻意修改時，彈出琥珀色即時復原橫幅（6 秒自動收合）
+                AnimatedVisibility(visible = isWritableEditorMode && showAccidentalEditBanner) {
+                    AccidentalEditUndoBanner(
+                        onUndoClick = {
+                            showAccidentalEditBanner = false
+                            webViewRef?.let { wv ->
+                                WebViewInjector.triggerUndo(wv)
+                            }
+                            Toast.makeText(
+                                context,
+                                "↩️ 已復原剛才的地圖變更",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        onDismiss = {
+                            showAccidentalEditBanner = false
+                        }
+                    )
+                }
 
                 // Phase 9：僅在網址確定為登入遭拒 (/signin/rejected、disallowed_useragent) 時才展開橫幅，
                 // 一般載入與登入過程不彈出，確保頂部高度固定不跳動（底部「⚙️ 模式」選單亦可隨時手動清除登入快取重試）
@@ -741,29 +859,36 @@ fun MyMapScreen(
                     showSearchDialog = true
                 },
                 onToggleAddMarker = {
-                    val wv = webViewRef
-                    if (wv != null) {
-                        if (!isAddMarkerMode) {
-                            WebViewInjector.activateAddMarkerTool(wv) { ok ->
-                                if (ok) {
-                                    isAddMarkerMode = true
-                                    isDrawerOpen = false
-                                } else {
-                                    Toast.makeText(
-                                        context,
-                                        "⚠️ 找不到「新增標記」工具，請確認已進入地圖編輯頁",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                    if (isReadOnlyViewerMode) {
+                        switchMapReadEditMode(
+                            toEditMode = true,
+                            customToastMessage = "✏️ 目前為閱讀保護模式，已自動為您切換至編輯模式"
+                        )
+                    } else {
+                        val wv = webViewRef
+                        if (wv != null) {
+                            if (!isAddMarkerMode) {
+                                WebViewInjector.activateAddMarkerTool(wv) { ok ->
+                                    if (ok) {
+                                        isAddMarkerMode = true
+                                        isDrawerOpen = false
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "⚠️ 找不到「新增標記」工具，請確認已進入地圖編輯頁",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
+                            } else {
+                                isAddMarkerMode = false
+                                WebViewInjector.activatePanTool(wv)
+                                Toast.makeText(
+                                    context,
+                                    "🖐️ 已切換回手型選取/平移模式",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
-                        } else {
-                            isAddMarkerMode = false
-                            WebViewInjector.activatePanTool(wv)
-                            Toast.makeText(
-                                context,
-                                "🖐️ 已切換回手型選取/平移模式",
-                                Toast.LENGTH_SHORT
-                            ).show()
                         }
                     }
                 },
@@ -784,7 +909,9 @@ fun MyMapScreen(
                     isAddMarkerMode = false
                     activeSearchQuery = null
                     selectedPinInfo = null
+                    showAccidentalEditBanner = false
                     webViewRef?.let { wv ->
+                        (wv.webViewClient as? MyMapWebViewClient)?.unlockedEditMid = null
                         MyMapWebViewClient.loadUrlWithLockedUa(wv, MyMapWebViewClient.MY_MAPS_HOME_URL)
                     }
                 },
@@ -848,10 +975,10 @@ fun MyMapScreen(
             )
         },
         floatingActionButton = {
-            // Phase 4 / Phase 9 / Phase 12：右下方「📍 標記目前位置」FAB 全程常駐，
-            // 當原生 POI 底部快捷卡展開時自動隱藏避讓，確保絕不壓在卡片文字或按鈕上方
+            // Phase 4 / Phase 9 / Phase 12 / Phase 18：編輯頁顯示右下方「📍 標記目前位置」FAB，
+            // 於「🔒 閱讀模式 (/viewer)」及原生 POI 底部快捷卡展開時自動隱藏，讓閱讀地圖視野更清爽無遮擋
             AnimatedVisibility(
-                visible = !showSelectedPinCard,
+                visible = !showSelectedPinCard && !isReadOnlyViewerMode,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut()
             ) {
@@ -975,12 +1102,14 @@ fun MyMapScreen(
                             onPageModeChangedCallback = { editorMode ->
                                 isEditorPage = editorMode
                                 if (!editorMode) {
+                                    isDrawerOpen = false
                                     isAddMarkerMode = false
                                     activeSearchQuery = null
                                     selectedPinInfo = null
                                     activeEditPinForm = null
                                     isSavingPinEdit = false
                                     isOpeningNativePinEdit = false
+                                    showAccidentalEditBanner = false
                                 }
                             },
                             onDomInspectedCallback = { domInfo ->
@@ -1084,6 +1213,13 @@ fun MyMapScreen(
                                         result.message.ifBlank { "⚠️ 操作未成功，請重試或改用原網頁編輯" },
                                         Toast.LENGTH_LONG
                                     ).show()
+                                }
+                            },
+                            onAccidentalEditDetectedCallback = { _ ->
+                                val activeUrl = webViewRef?.url ?: currentUrl
+                                if (MyMapWebViewClient.isMyMapsEditUrl(activeUrl)) {
+                                    accidentalEditTriggerSeq += 1
+                                    showAccidentalEditBanner = true
                                 }
                             }
                         )
@@ -1341,6 +1477,7 @@ fun MyMapScreen(
                     }
                     SelectedPinBottomCard(
                         pinInfo = pin,
+                        isReadOnlyViewerMode = isReadOnlyViewerMode,
                         onClose = {
                             selectedPinInfo = null
                             webViewRef?.let { wv -> WebViewInjector.closeInfoWindow(wv) }
@@ -1366,17 +1503,24 @@ fun MyMapScreen(
                             )
                         },
                         onEdit = {
-                            val wv = webViewRef
-                            if (wv != null && !isOpeningNativePinEdit) {
-                                isOpeningNativePinEdit = true
-                                WebViewInjector.openNativePinEdit(wv) { started ->
-                                    if (!started) {
-                                        isOpeningNativePinEdit = false
-                                        Toast.makeText(
-                                            context,
-                                            "⚠️ 無法開啟原生編輯對話框，請重新點選圖釘後再試",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                            if (isReadOnlyViewerMode) {
+                                switchMapReadEditMode(
+                                    toEditMode = true,
+                                    customToastMessage = "✏️ 目前為閱讀保護模式，已自動為您切換至編輯模式"
+                                )
+                            } else {
+                                val wv = webViewRef
+                                if (wv != null && !isOpeningNativePinEdit) {
+                                    isOpeningNativePinEdit = true
+                                    WebViewInjector.openNativePinEdit(wv) { started ->
+                                        if (!started) {
+                                            isOpeningNativePinEdit = false
+                                            Toast.makeText(
+                                                context,
+                                                "⚠️ 無法開啟原生編輯對話框，請重新點選圖釘後再試",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
                                 }
                             }
@@ -1856,7 +2000,10 @@ private fun TopStatusHeader(
     currentUrl: String,
     uaMode: MyMapWebViewClient.UserAgentMode,
     isEditorPage: Boolean,
+    isReadOnlyViewerMode: Boolean,
+    isWritableEditorMode: Boolean,
     canGoBack: Boolean,
+    onToggleReadEditMode: (toEditMode: Boolean) -> Unit,
     onBackClick: () -> Unit,
     onOpenInGoogleMapsClick: () -> Unit,
     onHomeClick: () -> Unit,
@@ -1908,18 +2055,58 @@ private fun TopStatusHeader(
                         modifier = Modifier.weight(1f, fill = false)
                     )
 
-                    // 顯示 JS Bridge 回報的頁面模式標籤
+                    // Phase 18：地圖頁升級為可點擊「🔒 閱讀模式 ↔ ✏️ 編輯模式」切換膠囊；列表頁維持「📋 地圖列表頁」
                     if (uaMode == MyMapWebViewClient.UserAgentMode.DESKTOP_EDITOR) {
-                        val pageBadgeText = if (isEditorPage) "🗺️ 地圖編輯頁" else "📋 地圖列表頁"
-                        val pageBadgeColor = if (isEditorPage) Color(0xFF15803D) else Color(0xFF475569)
-                        Text(
-                            text = pageBadgeText,
-                            fontSize = 10.sp,
-                            color = Color.White,
-                            modifier = Modifier
-                                .background(pageBadgeColor, RoundedCornerShape(4.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
+                        when {
+                            isReadOnlyViewerMode -> {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFF0F766E),
+                                    border = BorderStroke(1.dp, Color(0xFF5EEAD4)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { onToggleReadEditMode(true) }
+                                ) {
+                                    Text(
+                                        text = "🔒 閱讀模式",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            isWritableEditorMode -> {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFFD97706),
+                                    border = BorderStroke(1.dp, Color(0xFFFDE68A)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { onToggleReadEditMode(false) }
+                                ) {
+                                    Text(
+                                        text = "✏️ 編輯模式",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            else -> {
+                                val pageBadgeText = if (isEditorPage) "🗺️ 地圖編輯頁" else "📋 地圖列表頁"
+                                val pageBadgeColor = if (isEditorPage) Color(0xFF15803D) else Color(0xFF475569)
+                                Text(
+                                    text = pageBadgeText,
+                                    fontSize = 10.sp,
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .background(pageBadgeColor, RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
 
                     // 顯示目前生效的動態 User-Agent 模式標籤
@@ -1980,6 +2167,70 @@ private fun TopStatusHeader(
                     imageVector = Icons.Default.Refresh,
                     contentDescription = "重新整理",
                     tint = Color.White
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Phase 18（第二道防線）：編輯模式下偵測到疑似誤移或非刻意修改時的即時復原警示條
+ */
+@Composable
+private fun AccidentalEditUndoBanner(
+    onUndoClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color(0xFFFEF3C7),
+        contentColor = Color(0xFF78350F),
+        shadowElevation = 2.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "⚠️ 偵測到標記可能被移動或修改",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF92400E),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Button(
+                onClick = onUndoClick,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFD97706),
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+            ) {
+                Text(
+                    text = "↩️ 立即復原",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "關閉誤移提示",
+                    tint = Color(0xFF92400E),
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -2163,6 +2414,7 @@ private fun InspectDetailRow(label: String, value: String) {
 @Composable
 private fun SelectedPinBottomCard(
     pinInfo: SelectedPinInfo,
+    isReadOnlyViewerMode: Boolean = false,
     onClose: () -> Unit,
     onCopyCoordinates: (String) -> Unit,
     onNavigate: () -> Unit,
@@ -2444,25 +2696,27 @@ private fun SelectedPinBottomCard(
                         }
                     }
 
-                    // 3. 編輯
+                    // 3. 編輯（閱讀保護模式下顯示「🔓 編輯」點擊自動切入編輯模式）
                     FilledTonalButton(
                         onClick = onEdit,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = Color(0xFFF1F5F9),
-                            contentColor = Color(0xFF0F172A)
+                            containerColor = if (isReadOnlyViewerMode) Color(0xFFFEF3C7) else Color(0xFFF1F5F9),
+                            contentColor = if (isReadOnlyViewerMode) Color(0xFF92400E) else Color(0xFF0F172A)
                         ),
                         contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 40.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (!isReadOnlyViewerMode) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                         Text(
-                            text = "編輯",
+                            text = if (isReadOnlyViewerMode) "🔓 編輯" else "編輯",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1
