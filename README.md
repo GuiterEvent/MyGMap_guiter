@@ -15,8 +15,8 @@
    - 點擊頂部可互動膠囊 **`🔒 閱讀模式` ↔ `✏️ 編輯模式`** 即可一鍵無損切換（自動保留 `mid`、中心座標 `ll` 與縮放 `z`）。
    - 編輯模式下若偵測到非刻意編輯動作（如誤拖動 POI），頂部立即彈出 **「⚠️ 偵測到標記可能被移動或修改 — [↩️ 立即復原]」** 警示橫幅一鍵還原。
 3. **🗂️ 左側圖層面板抽屜化 & 原生單手底部工具列 (`BottomActionBar`)**
-   - 同時相容編輯頁 (`#featurelist-pane`) 與閱讀頁 (`#legendPanel`)，預設收合為滑出式抽屜，釋放 **100% 全螢幕地圖視野**。
-   - 底部提供 `48dp+` 大尺寸原生按鈕：**🗂️ 圖層**、**🔍 搜尋**、**📌 插針**、**🏠 列表**、**⚙️ 模式**；點選 POI 彈出原生 Material 3 底部快捷卡 (`SelectedPinBottomCard`) 與原生編輯對話框 (`EditPinDialog`)。
+   - 同時相容編輯頁 (`#featurelist-pane`) 與閱讀頁 (`#legendPanel`)，預設收合為滑出式抽屜，釋放 **100% 全螢幕地圖視野**；閱讀模式抽屜自動精簡頂部冗餘頭像／瀏覽次數區塊並統一 Google 藍白底清爽配色，展開抽屜時自動隱藏右下角 FAB 防遮擋。
+   - 底部提供 `48dp+` 大尺寸原生按鈕：**🗂️ 圖層**、**🔍 搜尋**、**📌 插針**、**🏠 列表**、**⚙️ 模式**；點選 POI 零閃跳彈出原生 Material 3 底部快捷卡 (`SelectedPinBottomCard`) 與原生編輯對話框 (`EditPinDialog`)，關閉時無原網頁卡片滑出殘影。
 4. **📍 殺手級功能：一鍵新增目前 GPS 位置（全自動打卡狀態機）**
    - 編輯模式下點擊右下方懸浮按鈕 **「📍 標記目前位置」**（閱讀模式自動隱藏以保持清爽視野），透過 `FusedLocationProviderClient` 與原生 `LocationManager` 雙重備援取得高精準度經緯度。
    - 輸入自訂「地點名稱」與「備註說明」後，由 `MutationObserver` 自動執行 **Step 1 確認圖層並搜尋座標 ➔ Step 2 自動點擊「新增至地圖」➔ Step 3 自動填入氣泡窗標題與備註並點擊儲存**（附帶剪貼簿自動複製保底機制）。
@@ -143,7 +143,7 @@ MyGMap_guiter/
 ├── dist/
 │   ├── MyGMap-debug.apk             # 一鍵編譯完成後自動覆蓋更新之最新 APK 檔案
 │   └── MyGMap-debug-v<版本>.apk     # 依版本號封存歸檔之歷史 APK (Release 為 MyGMap-release-v<版本>.apk)
-├── PROJECT_PLAN.md                  # 專案完整開發藍圖 (Phase 1~18) 與 AI 交接紀錄
+├── PROJECT_PLAN.md                  # 專案完整開發藍圖 (Phase 1~19) 與 AI 交接紀錄
 ├── RELEASE_NOTES.md                 # 各版本更新日誌
 ├── PROMPTS_GUIDE.md                 # 各階段 AI 開發提示詞參考指南
 ├── README.md                        # 專案編譯與手機版操作說明文件

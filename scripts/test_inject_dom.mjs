@@ -675,7 +675,10 @@ function createMockEnvironment(options = {}) {
                 display: el.style.display || el._computed.display || 'block',
                 visibility: el.style.visibility || el._computed.visibility || 'visible',
                 position: el.style.position || el._computed.position || 'static',
-                backgroundImage: el.style.backgroundImage || 'none'
+                backgroundImage: el.style.backgroundImage || 'none',
+                backgroundColor: el.style.backgroundColor || el._computed.backgroundColor || 'rgba(0, 0, 0, 0)',
+                borderColor: el.style.borderColor || el._computed.borderColor || '',
+                color: el.style.color || el._computed.color || ''
             };
         },
         addEventListener(type, fn) {
@@ -1522,6 +1525,323 @@ registerTest('13. Phase 18 閱讀模式 (/viewer) 非同步地圖掛載保護：
         assert.equal(mapHolder.getAttribute('data-mygmap-role'), 'map-canvas', '地圖掛載後應精準標記 mapHolder 為 map-canvas');
         assert.equal(appRoot.getAttribute('data-mygmap-role'), 'map-canvas-ancestor', '地圖共用祖先鏈應標記為 map-canvas-ancestor 確保可見');
         assert.equal(legendPanel.getAttribute('data-mygmap-role'), 'layer-panel', '#legendPanel 仍保持獨立 layer-panel');
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 14：Phase 19 閱讀模式 (/viewer) 紅色標頭與勾選框統一轉換為編輯模式 Google 藍配色，並支援逃生門清除
+// ----------------------------------------------------------------------------
+registerTest('14. Phase 19 閱讀模式 (/viewer) 主題配色統一：紅頭標記 header、紅勾選框標記 accent，切回桌面排版自動清除', async () => {
+    const env = createMockEnvironment({
+        viewportWidth: 360,
+        viewportHeight: 740,
+        href: 'https://www.google.com/maps/d/viewer?mid=123'
+    });
+    try {
+        const { document } = env;
+        const mapCanvas = document.createElement('div');
+        mapCanvas.id = 'map-canvas';
+        mapCanvas.setRect({ left: 0, top: 0, width: 360, height: 740 });
+        document.body.appendChild(mapCanvas);
+
+        const legendPanel = document.createElement('div');
+        legendPanel.id = 'legendPanel';
+        legendPanel.setRect({ left: 0, top: 0, width: 300, height: 740 });
+
+        const redHeader = document.createElement('div');
+        redHeader.className = 'viewer-red-header';
+        redHeader.style.backgroundColor = 'rgb(219, 68, 55)';
+        redHeader.setRect({ left: 0, top: 0, width: 300, height: 56 });
+        redHeader.textContent = '吉他演出地圖';
+
+        const layerRow = document.createElement('div');
+        layerRow.style.backgroundColor = 'rgb(255, 255, 255)';
+        layerRow.setRect({ left: 0, top: 64, width: 300, height: 40 });
+
+        const redCheckbox = document.createElement('div');
+        redCheckbox.setAttribute('role', 'checkbox');
+        redCheckbox.setAttribute('aria-checked', 'true');
+        redCheckbox.style.backgroundColor = 'rgb(219, 68, 55)';
+        redCheckbox.setRect({ left: 16, top: 75, width: 18, height: 18 });
+
+        layerRow.appendChild(redCheckbox);
+        legendPanel.appendChild(redHeader);
+        legendPanel.appendChild(layerRow);
+        document.body.appendChild(legendPanel);
+
+        const helper = env.loadScript();
+        helper.scanAndTagDom();
+
+        assert.equal(
+            redHeader.getAttribute('data-mygmap-viewer-theme'),
+            'header',
+            '閱讀模式紅色頂部標頭必須標記 data-mygmap-viewer-theme="header"'
+        );
+        assert.equal(
+            redCheckbox.getAttribute('data-mygmap-viewer-theme'),
+            'accent',
+            '閱讀模式紅色 [role="checkbox"] 必須標記 data-mygmap-viewer-theme="accent"'
+        );
+        assert.equal(
+            layerRow.getAttribute('data-mygmap-viewer-theme'),
+            null,
+            '一般白底圖層列不可被誤標 data-mygmap-viewer-theme'
+        );
+
+        // 切換回「原始桌面排版 (CSS Bypass 逃生門)」時必須自動清除所有 data-mygmap-viewer-theme 屬性
+        helper.setMobileMode(false);
+        assert.equal(
+            redHeader.getAttribute('data-mygmap-viewer-theme'),
+            null,
+            'setMobileMode(false) 必須自動清除標頭的 data-mygmap-viewer-theme 屬性'
+        );
+        assert.equal(
+            redCheckbox.getAttribute('data-mygmap-viewer-theme'),
+            null,
+            'setMobileMode(false) 必須自動清除勾選框的 data-mygmap-viewer-theme 屬性'
+        );
+
+        // 切回手機優化排版時必須自動恢復標記
+        helper.setMobileMode(true);
+        assert.equal(redHeader.getAttribute('data-mygmap-viewer-theme'), 'header');
+        assert.equal(redCheckbox.getAttribute('data-mygmap-viewer-theme'), 'accent');
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 15：Phase 19 補丁 —— 閱讀模式移除頭像列與瀏覽次數/上次發佈時間/分享/編輯，Sprite 紅勾選框轉藍且保護 POI 清單
+// ----------------------------------------------------------------------------
+registerTest('15. Phase 19 補丁：閱讀模式移除頭像標頭與瀏覽次數/上次發佈時間/分享/編輯，Sprite 勾選框轉藍且不誤刪 POI', async () => {
+    const env = createMockEnvironment({
+        viewportWidth: 360,
+        viewportHeight: 740,
+        href: 'https://www.google.com/maps/d/viewer?mid=123'
+    });
+    try {
+        const { document } = env;
+        const mapCanvas = document.createElement('div');
+        mapCanvas.id = 'map-canvas';
+        mapCanvas.setRect({ left: 0, top: 0, width: 360, height: 740 });
+        document.body.appendChild(mapCanvas);
+
+        const legendPanel = document.createElement('div');
+        legendPanel.id = 'legendPanel';
+        legendPanel.setRect({ left: 0, top: 0, width: 300, height: 740 });
+
+        // 1. 頂部頭像標頭列（模擬實機截圖：紅底/藍底、漢堡選單、頭像、截斷標題、作者名、⋮）
+        const headerBar = document.createElement('div');
+        headerBar.className = 'viewer-header-bar';
+        headerBar.style.backgroundColor = 'rgb(219, 68, 55)';
+        headerBar.setRect({ left: 0, top: 0, width: 300, height: 56 });
+        const avatarImg = document.createElement('img');
+        avatarImg.setAttribute('src', 'https://lh3.googleusercontent.com/a/avatar-photo');
+        avatarImg.setRect({ left: 48, top: 10, width: 36, height: 36 });
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = '2027阿...';
+        const authorSpan = document.createElement('span');
+        authorSpan.textContent = 'mingqwan Chan';
+        headerBar.appendChild(avatarImg);
+        headerBar.appendChild(titleSpan);
+        headerBar.appendChild(authorSpan);
+
+        // 2. 捲動內容容器（包含上方 meta/actions 卡片 + 下方圖層清單）
+        const scrollBody = document.createElement('div');
+        scrollBody.className = 'viewer-scroll-body';
+        scrollBody.style.position = 'absolute';
+        scrollBody.style.top = '56px';
+        scrollBody.setRect({ left: 0, top: 56, width: 300, height: 684 });
+
+        const metaCard = document.createElement('div');
+        metaCard.className = 'viewer-meta-actions-card';
+        metaCard.setRect({ left: 0, top: 56, width: 300, height: 112 });
+
+        const viewsEl = document.createElement('div');
+        viewsEl.setRect({ left: 16, top: 64, width: 160, height: 20 });
+        viewsEl.textContent = '瀏覽次數：104 次';
+
+        const starBtn = document.createElement('div');
+        starBtn.setAttribute('role', 'button');
+        starBtn.setAttribute('aria-label', '加星號');
+        starBtn.setRect({ left: 250, top: 64, width: 24, height: 24 });
+
+        const publishEl = document.createElement('div');
+        publishEl.setRect({ left: 16, top: 90, width: 220, height: 20 });
+        publishEl.textContent = '上次發佈時間：昨天上午 11:35';
+
+        const actionsRow = document.createElement('div');
+        actionsRow.setRect({ left: 16, top: 124, width: 260, height: 32 });
+        const shareBtn = document.createElement('div');
+        shareBtn.setAttribute('role', 'button');
+        shareBtn.setRect({ left: 32, top: 124, width: 60, height: 32 });
+        shareBtn.textContent = '分享';
+        const editBtn = document.createElement('div');
+        editBtn.setAttribute('role', 'button');
+        editBtn.setRect({ left: 140, top: 124, width: 60, height: 32 });
+        editBtn.textContent = '編輯';
+        actionsRow.appendChild(shareBtn);
+        actionsRow.appendChild(editBtn);
+
+        metaCard.appendChild(viewsEl);
+        metaCard.appendChild(starBtn);
+        metaCard.appendChild(publishEl);
+        metaCard.appendChild(actionsRow);
+
+        // 3. 圖層與地點清單（採 CSS Sprite 繪製之 [role="checkbox"]，背景色透明）
+        const layersSection = document.createElement('div');
+        layersSection.className = 'viewer-layers-section';
+        layersSection.setRect({ left: 0, top: 180, width: 300, height: 500 });
+
+        const layerHeader = document.createElement('div');
+        layerHeader.setRect({ left: 0, top: 184, width: 300, height: 36 });
+        const spriteCheckbox = document.createElement('div');
+        spriteCheckbox.setAttribute('role', 'checkbox');
+        spriteCheckbox.setAttribute('aria-checked', 'true');
+        spriteCheckbox.style.backgroundImage = 'url(https://maps.gstatic.com/mymaps/sprite.png)';
+        spriteCheckbox.setRect({ left: 18, top: 192, width: 18, height: 18 });
+        const layerTitle = document.createElement('span');
+        layerTitle.textContent = '(未命名的圖層)';
+        layerHeader.appendChild(spriteCheckbox);
+        layerHeader.appendChild(layerTitle);
+
+        const poiItem1 = document.createElement('div');
+        poiItem1.setRect({ left: 24, top: 230, width: 240, height: 30 });
+        poiItem1.textContent = '西湖站';
+
+        // 刻意測試含「分享」字樣之真實 POI 名稱，驗證絕不會被誤藏
+        const poiItem2 = document.createElement('div');
+        poiItem2.setRect({ left: 24, top: 268, width: 240, height: 30 });
+        poiItem2.textContent = '分享咖啡館';
+
+        layersSection.appendChild(layerHeader);
+        layersSection.appendChild(poiItem1);
+        layersSection.appendChild(poiItem2);
+
+        scrollBody.appendChild(metaCard);
+        scrollBody.appendChild(layersSection);
+
+        legendPanel.appendChild(headerBar);
+        legendPanel.appendChild(scrollBody);
+        document.body.appendChild(legendPanel);
+
+        const helper = env.loadScript();
+        helper.scanAndTagDom();
+
+        assert.equal(headerBar.getAttribute('data-mygmap-viewer-hidden'), 'true', '閱讀模式頂部頭像標頭列必須標記隱藏');
+        assert.equal(metaCard.getAttribute('data-mygmap-viewer-hidden'), 'true', '閱讀模式瀏覽次數/上次發佈時間/☆/分享/編輯卡片必須整塊標記隱藏');
+        assert.equal(scrollBody.getAttribute('data-mygmap-viewer-content'), 'true', '同層絕對定位捲動主體必須標記 viewer-content 以消除頂部留白');
+        assert.equal(layersSection.getAttribute('data-mygmap-viewer-hidden'), null, '圖層清單容器絕不可被隱藏');
+        assert.equal(poiItem1.getAttribute('data-mygmap-viewer-hidden'), null, '一般 POI 絕不可被隱藏');
+        assert.equal(poiItem2.getAttribute('data-mygmap-viewer-hidden'), null, '名稱含「分享」字樣的真實 POI 絕不可被誤藏');
+        assert.equal(
+            spriteCheckbox.getAttribute('data-mygmap-viewer-theme'),
+            'accent-sprite',
+            '採 CSS Sprite 繪製之 [role="checkbox"] 必須標記 data-mygmap-viewer-theme="accent-sprite" 轉為 Google 藍'
+        );
+
+        // 切回原始桌面排版 (CSS Bypass 逃生門) 必須 100% 清除所有標記，恢復顯示
+        helper.setMobileMode(false);
+        assert.equal(headerBar.getAttribute('data-mygmap-viewer-hidden'), null);
+        assert.equal(metaCard.getAttribute('data-mygmap-viewer-hidden'), null);
+        assert.equal(scrollBody.getAttribute('data-mygmap-viewer-content'), null);
+        assert.equal(spriteCheckbox.getAttribute('data-mygmap-viewer-theme'), null);
+    } finally {
+        env.cleanup();
+    }
+});
+
+// ----------------------------------------------------------------------------
+// 測試 16：Phase 19 補丁 —— 兄弟 POI 容器保護（含 Starbucks / googleusercontent 圖片 / 抽屜未展開 0x0 座標）
+// ----------------------------------------------------------------------------
+registerTest('16. Phase 19 兄弟 POI 清單絕對保護：Starbucks 與圖片圖示位於 checkbox 之後的同層兄弟容器，即使 rect 為 0x0 也絕不誤藏', async () => {
+    const env = createMockEnvironment({
+        viewportWidth: 360,
+        viewportHeight: 740,
+        href: 'https://www.google.com/maps/d/viewer?mid=123'
+    });
+    try {
+        const { document } = env;
+        const mapCanvas = document.createElement('div');
+        mapCanvas.id = 'map-canvas';
+        mapCanvas.setRect({ left: 0, top: 0, width: 360, height: 740 });
+        document.body.appendChild(mapCanvas);
+
+        const legendPanel = document.createElement('div');
+        legendPanel.id = 'legendPanel';
+        // 模擬抽屜預設收合時所有元素 rect 為 0x0
+        legendPanel.setRect({ left: 0, top: 0, width: 0, height: 0 });
+
+        const topMeta = document.createElement('div');
+        topMeta.setRect({ left: 0, top: 0, width: 0, height: 0 });
+        const viewsLine = document.createElement('div');
+        viewsLine.textContent = '瀏覽次數：104 次';
+        viewsLine.setRect({ left: 0, top: 0, width: 0, height: 0 });
+        const shareLink = document.createElement('div');
+        shareLink.setAttribute('role', 'button');
+        shareLink.textContent = '分享';
+        shareLink.setRect({ left: 0, top: 0, width: 0, height: 0 });
+        topMeta.appendChild(viewsLine);
+        topMeta.appendChild(shareLink);
+
+        // 圖層標題列（內含 checkbox）與 POI 清單容器（同層兄弟，內部完全不含 checkbox！）
+        const layerBlock = document.createElement('div');
+        layerBlock.setRect({ left: 0, top: 0, width: 0, height: 0 });
+
+        const layerHeaderRow = document.createElement('div');
+        layerHeaderRow.setRect({ left: 0, top: 0, width: 0, height: 0 });
+        const cb = document.createElement('div');
+        cb.setAttribute('role', 'checkbox');
+        cb.setAttribute('aria-checked', 'true');
+        cb.setRect({ left: 0, top: 0, width: 0, height: 0 });
+        const layerName = document.createElement('span');
+        layerName.textContent = '(未命名的圖層)';
+        layerHeaderRow.appendChild(cb);
+        layerHeaderRow.appendChild(layerName);
+
+        const siblingPoiList = document.createElement('div');
+        siblingPoiList.className = 'layer-poi-list';
+        siblingPoiList.setRect({ left: 0, top: 0, width: 0, height: 0 });
+
+        // 模擬實機 POI：Starbucks Coffee Company（含 star 字樣與 googleusercontent 圖片）
+        const starbucksRow = document.createElement('div');
+        starbucksRow.setAttribute('aria-label', 'Starbucks Coffee Company');
+        starbucksRow.setAttribute('title', 'Starbucks Coffee Company');
+        starbucksRow.setRect({ left: 0, top: 0, width: 0, height: 0 });
+        const pinIcon = document.createElement('img');
+        pinIcon.setAttribute('src', 'https://lh3.googleusercontent.com/mymaps/pin-blue.png');
+        pinIcon.setRect({ left: 0, top: 0, width: 0, height: 0 });
+        const sbName = document.createElement('span');
+        sbName.textContent = 'Starbucks Coffee Company';
+        starbucksRow.appendChild(pinIcon);
+        starbucksRow.appendChild(sbName);
+
+        const shareCafeRow = document.createElement('div');
+        shareCafeRow.setAttribute('aria-label', '分享');
+        shareCafeRow.textContent = '分享';
+        shareCafeRow.setRect({ left: 0, top: 0, width: 0, height: 0 });
+
+        siblingPoiList.appendChild(starbucksRow);
+        siblingPoiList.appendChild(shareCafeRow);
+
+        layerBlock.appendChild(layerHeaderRow);
+        layerBlock.appendChild(siblingPoiList);
+
+        legendPanel.appendChild(topMeta);
+        legendPanel.appendChild(layerBlock);
+        document.body.appendChild(legendPanel);
+
+        const helper = env.loadScript();
+        helper.scanAndTagDom();
+
+        assert.equal(topMeta.getAttribute('data-mygmap-viewer-hidden'), 'true', 'checkbox 之前的瀏覽次數與分享區必須隱藏');
+        assert.equal(layerHeaderRow.getAttribute('data-mygmap-viewer-hidden'), null, '圖層標題列不可被隱藏');
+        assert.equal(siblingPoiList.getAttribute('data-mygmap-viewer-hidden'), null, 'checkbox 之後的同層兄弟 POI 清單絕不可被隱藏');
+        assert.equal(starbucksRow.getAttribute('data-mygmap-viewer-hidden'), null, 'Starbucks Coffee Company 絕不可被 /star/ 誤藏');
+        assert.equal(pinIcon.getAttribute('data-mygmap-viewer-hidden'), null, 'POI 內的 googleusercontent 圖示絕不可被當成頭像誤藏');
+        assert.equal(shareCafeRow.getAttribute('data-mygmap-viewer-hidden'), null, '位於 checkbox 之後、即使名為「分享」的 POI 也絕不可被誤藏');
     } finally {
         env.cleanup();
     }

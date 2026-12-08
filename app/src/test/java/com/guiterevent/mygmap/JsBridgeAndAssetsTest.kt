@@ -190,6 +190,79 @@ class JsBridgeAndAssetsTest {
         assertTrue("JS must report onAccidentalEditDetected", jsText.contains("onAccidentalEditDetected"))
         assertTrue("CSS must support /viewer #legendPanel drawer", cssText.contains("#legendPanel"))
         assertTrue("JS must support /viewer #legendPanel and protect #featurecardPanel", jsText.contains("legendPanel") && jsText.contains("isOrContainsFeatureCardPanel"))
+
+        // Phase 19 required Drawer Checkbox Anti-Distortion & /viewer Theme Parity with /edit
+        val cssRuleBlocks = cssText.split("}")
+        val checkboxRuleBlocks = cssRuleBlocks.filter { block ->
+            block.substringBefore("{").contains("[role=\"checkbox\"]")
+        }
+        assertTrue("CSS should contain [role=\"checkbox\"] rules", checkboxRuleBlocks.isNotEmpty())
+        for (block in checkboxRuleBlocks) {
+            val declarations = block.substringAfter("{", "")
+            assertFalse(
+                "CSS must NOT force min-width: 36px on [role=\"checkbox\"]",
+                declarations.contains("min-width: 36px")
+            )
+            assertFalse(
+                "CSS must NOT force min-height: 36px on [role=\"checkbox\"]",
+                declarations.contains("min-height: 36px")
+            )
+            assertFalse(
+                "CSS must NOT force display: inline-flex on [role=\"checkbox\"]",
+                declarations.contains("display: inline-flex")
+            )
+        }
+        val drawerButtonRuleBlocks = cssRuleBlocks.filter { block ->
+            val sel = block.substringBefore("{")
+            (sel.contains("[data-mygmap-role=\"layer-panel\"] [role=\"button\"]") ||
+                sel.contains("#featurelist-pane [role=\"button\"]") ||
+                sel.contains("#legendPanel [role=\"button\"]")) &&
+                !sel.contains("add-layer") && !sel.contains("import")
+        }
+        for (block in drawerButtonRuleBlocks) {
+            val declarations = block.substringAfter("{", "")
+            assertFalse(
+                "CSS must NOT force min-width: 36px on general drawer [role=\"button\"]",
+                declarations.contains("min-width: 36px")
+            )
+            assertFalse(
+                "CSS must NOT force min-height: 36px on general drawer [role=\"button\"]",
+                declarations.contains("min-height: 36px")
+            )
+        }
+        assertTrue(
+            "CSS must define viewer header theme parity rule with #1A73E8",
+            cssText.contains("data-mygmap-viewer-theme=\"header\"") &&
+                cssText.contains("background-color: #1A73E8 !important;")
+        )
+        assertTrue(
+            "CSS must define viewer accent theme parity rule",
+            cssText.contains("data-mygmap-viewer-theme=\"accent\"")
+        )
+        assertTrue(
+            "CSS must support hue-rotate for sprite-based viewer checkboxes",
+            cssText.contains("data-mygmap-viewer-theme=\"accent-sprite\"") &&
+                cssText.contains("hue-rotate(")
+        )
+        assertTrue(
+            "CSS must hide viewer upper chrome (avatar header, views, publish time, share/edit)",
+            cssText.contains("data-mygmap-viewer-hidden=\"true\"") &&
+                cssText.contains("data-mygmap-viewer-content=\"true\"")
+        )
+        val viewerContentBlock = cssRuleBlocks.firstOrNull { block ->
+            block.substringBefore("{").contains("data-mygmap-viewer-content=\"true\"")
+        }?.substringAfter("{", "") ?: ""
+        assertFalse(
+            "CSS viewer-content must NOT force min-height: 100% or height: 100% (can push POIs off screen)",
+            viewerContentBlock.contains("min-height: 100%") || viewerContentBlock.contains("height: 100%")
+        )
+        assertTrue(
+            "CSS must permanently hide #featurecardPanel in mobile viewer mode to prevent close slide-out flash",
+            cssText.contains("body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) #featurecardPanel") &&
+                cssText.contains("body.mygmap-mobile-mode.mygmap-viewer-mode #featurecardPanel") &&
+                cssText.contains("transition: none !important;")
+        )
+        assertTrue("JS must expose applyViewerThemeParity", jsText.contains("applyViewerThemeParity"))
     }
 
     @Test

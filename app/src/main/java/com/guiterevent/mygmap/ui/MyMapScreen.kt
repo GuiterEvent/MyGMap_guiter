@@ -975,10 +975,10 @@ fun MyMapScreen(
             )
         },
         floatingActionButton = {
-            // Phase 4 / Phase 9 / Phase 12 / Phase 18：編輯頁顯示右下方「📍 標記目前位置」FAB，
-            // 於「🔒 閱讀模式 (/viewer)」及原生 POI 底部快捷卡展開時自動隱藏，讓閱讀地圖視野更清爽無遮擋
+            // Phase 4 / Phase 9 / Phase 12 / Phase 18 / Phase 19：編輯頁顯示右下方「📍 標記目前位置」FAB，
+            // 於圖層抽屜展開、「🔒 閱讀模式 (/viewer)」或原生 POI 底部快捷卡展開時自動隱藏，避免壓在清單文字上方
             AnimatedVisibility(
-                visible = !showSelectedPinCard && !isReadOnlyViewerMode,
+                visible = !isDrawerOpen && !isReadOnlyViewerMode && !showSelectedPinCard,
                 enter = fadeIn() + scaleIn(),
                 exit = fadeOut() + scaleOut()
             ) {

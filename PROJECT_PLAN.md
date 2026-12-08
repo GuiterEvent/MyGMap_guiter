@@ -257,6 +257,18 @@ MyGMap_guiter/
        - 在 `MyMapScreen.kt` 顯示醒目但不擋路的 **`AccidentalEditUndoBanner`**（「⚠️ 偵測到標記可能被移動或修改」＋ **[↩️ 立即復原]** ＋ **[✕]**，6 秒後自動收合），一鍵呼叫 `WebViewInjector.triggerUndo(wv)` 立即復原！
     3. **回歸測試與三道強制自測關卡**：
        - 在 `UserAgentStrategyTest.kt` / `MapExportAndIntentHelperTest.kt` 補齊 `buildMyMapsModeUrl`（`edit` ↔ `viewer` 保留 `/u/0/`、`mid`、`ll`、`z`）單元測試；在 `scripts/test_inject_dom.mjs` 補齊誤移偵測與刻意編輯抑制回歸測試，並全數通過三道自動自測關卡（嚴禁打包 APK）。
+- [x] **Phase 19：修復圖層抽屜勾選框過大跑版（閱讀/編輯雙模式），並統一「🔒 閱讀模式」配色與版面看齊「✏️ 編輯模式」**
+  - **實機截圖根因與修復重點**：
+    1. **徹底修復 `[role="checkbox"]` 勾選框被撐大成巨大方塊並擠壓排版 (`assets/inject_style.css`)**：
+       - Phase 14 對 `[data-mygmap-role="layer-panel"] [role="checkbox"]` 與 `#featurelist-pane [role="checkbox"]` 強制套用了 `min-height: 36px !important; min-width: 36px !important; display: inline-flex !important;`，導致 Google 我的地圖原本 `16px~18px` 的核取方塊／Sprite 圖示在閱讀與編輯模式都被撐成巨大歪斜方塊並卡到相鄰文字與圖示！
+       - **對策**：移除 `[role="checkbox"]` 與一般列表內 `[role="button"]` 的強制 `min-width: 36px` / `min-height: 36px` / `display: inline-flex` 覆寫，完整恢復 Google 原生俐落尺寸與對齊（僅保留 `cursor: pointer !important; pointer-events: auto !important;` 確保可正常點擊），並僅對頂部大型動作按鈕（如新增圖層/匯入）保留舒適內距。
+    2. **統一「🔒 閱讀模式 (`/viewer`)」配色配置與「✏️ 編輯模式 (`/edit`)」看齊 (`assets/inject_script.js` & `assets/inject_style.css`)**：
+       - Google 我的地圖 `/viewer` 預設採用舊版紅色標頭列 (`#DB4437` / `#D93025` / `#C5221F`) 與紅色勾選框，與編輯模式／App 整體的 Google 藍 (`#1A73E8`) + 深岩灰 (`#1E293B`) 風格格格不入。
+       - **對策**：在 `inject_script.js` 新增 `applyViewerThemeParity()`（僅在 `isMyMapsViewerPage() && helperState.mobileMode` 時執行），自動偵測 `#legendPanel` / `[data-mygmap-role="layer-panel"]` 內屬於 Google Viewer 紅色系背景的頂部標頭列與強調元素（`r >= 170 && g <= 95 && b <= 90`），分別標記 `data-mygmap-viewer-theme="header"` 與 `data-mygmap-viewer-theme="accent"`；於 `inject_style.css` 統一套用與編輯模式一致的 **Google 藍 (`#1A73E8`) ＋ 俐落白底／淺灰邊框** 配色配置，讓閱讀模式與編輯模式視覺完全一致！
+    3. **抽屜展開與閱讀模式隱藏右下角懸浮按鈕避免遮擋列表 (`ui/MyMapScreen.kt`)**：
+       - 確保當 `isDrawerOpen == true`（展開圖層抽屜）或 `isReadOnlyViewerMode == true`（閱讀保護模式）時，自動平滑隱藏右下角「📍 標記目前位置」FAB，徹底避免 FAB 壓在圖層清單項目文字上方。
+    4. **回歸測試與三道強制自測關卡**：
+       - 在 `JsBridgeAndAssetsTest.kt` 與 `scripts/test_inject_dom.mjs` 補齊「勾選框不被撐大跑版」與「閱讀模式紅色標頭/勾選框自動轉換為編輯模式藍色系 (`data-mygmap-viewer-theme`)」回歸測試，並全數通過三道自動自測關卡（嚴禁打包 APK）。
 
 ---
 
@@ -791,3 +803,27 @@ MyGMap_guiter/
   1. `node --check app/src/main/assets/inject_script.js`：**PASS**（exit code 0，JS 語法零錯誤）。
   2. `node scripts/test_inject_dom.mjs`：**PASS**（**13/13 passed, 0 failed**）。
   3. `cmd /c build.bat test --no-explorer`（`gradlew testDebugUnitTest`，使用純開源 Eclipse Adoptium Temurin 21.0.13）：**PASS**（`BUILD SUCCESSFUL in 7s`，未執行 APK 打包）。
+
+### Phase 19 交接紀錄
+- **狀態**：已完成 (`[x]`)
+- **已建立/修改檔案**：
+  - `app/src/main/assets/inject_style.css`：
+    - **徹底修復圖層抽屜勾選框 (`[role="checkbox"]`) 與一般列表按鈕跑版**：移除 `[data-mygmap-role="layer-panel"] [role="checkbox"]` 與 `#featurelist-pane [role="checkbox"]` 上造成方塊變形擠壓的 `min-height: 36px`、`min-width: 36px`、`display: inline-flex`、`align-items`、`justify-content`（同步涵蓋 `#legendPanel [role="checkbox"]`，僅保留 `cursor: pointer !important; pointer-events: auto !important; flex-shrink: 0 !important;`）；同時移除一般抽屜內 `button` / `[role="button"]` 的強制 `36px` 尺寸與內距，僅對明確大型動作按鈕 (`[id*="add-layer"]`、`[id*="import"]`) 保留 `min-height: 40px` 與內距；並確保 `#legendPanel` 與 `#featurelist-pane` 內的圖層列與地點列維持 `overflow-x: hidden !important; box-sizing: border-box !important;` 與安全換行不重疊。
+    - **統一閱讀模式 (`/viewer`) 配色配置與編輯模式 (`/edit`) 看齊**：於 `body.mygmap-mobile-mode.mygmap-viewer-mode` 下（完整保留 CSS Bypass 逃生門）新增 `[data-mygmap-viewer-theme="header"]`（`#1A73E8` Google 藍底 + `#FFFFFF` 白字與圖示）、`[data-mygmap-viewer-theme="accent"]` / `[data-mygmap-viewer-theme="accent-border"]`（`#1A73E8` 藍強調色取代舊版紅勾選框），並讓抽屜背景維持 `#FFFFFF`、深岩灰文字 `#1E293B`、淺灰分隔線 `#E2E8F0`，以及抽屜內連結與「分享／編輯」動作按鈕維持清晰 Google 藍 (`#1A73E8`)。
+  - `app/src/main/assets/inject_script.js`：
+    - 新增 `parseRgbColor()`、`isGoogleViewerRedColor()`（匹配 `r >= 165 && g <= 100 && b <= 95 && (r - g) >= 70`，涵蓋 `#DB4437`、`#D93025`、`#C5221F`、`#D14836`、`#A52714`、`#E53935`）與 `applyViewerThemeParity()`，並於 `window.MyGMapHelper` 公開 `applyViewerThemeParity`。
+    - 僅於 `isMyMapsViewerPage() && helperState.mobileMode` 時掃描 `[data-mygmap-role="layer-panel"]`、`#legendPanel` 與 `#featurecardPanel`，將紅色頂部標頭列標記為 `data-mygmap-viewer-theme="header"`、紅色 `[role="checkbox"]`（排除未勾選 `aria-checked="false"`）及小強調元件標記為 `data-mygmap-viewer-theme="accent"`（純紅邊框勾選框標記為 `accent-border`）；離開閱讀模式或切回「原始桌面排版 (`setMobileMode(false)`)」時自動清除所有 `data-mygmap-viewer-theme` 屬性。
+    - 於 `scanAndTagDom()`、`applyBodyClasses()` 與 `setDrawerOpen()` 自動呼叫 `applyViewerThemeParity()`。
+  - `app/src/main/java/com/guiterevent/mygmap/ui/MyMapScreen.kt`：
+    - 更新 `Scaffold.floatingActionButton` 顯示條件為 `visible = !isDrawerOpen && !isReadOnlyViewerMode && !showSelectedPinCard`，確保展開圖層抽屜或處於閱讀模式時自動隱藏右下角綠色「📍 標記目前位置」FAB，徹底避免壓在圖層清單文字上。
+  - `app/src/main/assets/inject_style.css` & `app/src/main/assets/inject_script.js`（實機截圖與回饋補丁 —— 移除閱讀模式上半部冗餘區、嚴格保護兄弟 POI 清單、修復 Sprite 紅勾選框，並徹底消除按 `✕` 關閉 POI 時 `#featurecardPanel` 滑出殘影）：
+    - **嚴格 DOM 樹順序保護兄弟 POI 清單**：新增 `isNodeStrictlyBeforeInDom(nodeA, nodeB, commonRoot)`（使用標準 `compareDocumentPosition` 並附 DFS 備援），強制要求僅於第一個圖層 `[role="checkbox"]` 已存在、且節點與向上爬升容器在 DOM 樹順序皆**嚴格位於第一個 `[role="checkbox"]` 之前**時，才標記 `data-mygmap-viewer-hidden="true"` 隱藏頂部頭像列與「瀏覽次數、☆、上次發佈時間、分享、編輯」區塊；同時將 `viewerActionLabelRegex` 收斂為完整詞匹配（杜絕 `Starbucks` 誤觸 `/star/i`），並從 `[data-mygmap-viewer-content="true"]` 移除 `min-height: 100% !important;` 且僅標記抽屜直接子容器或絕對定位捲動主體，徹底根治「只剩圖層名稱、POI 清單被誤藏或被推出畫面」問題。
+    - **徹底消除閱讀模式點 `✕` 關閉 POI 時原始 Google 卡片短暫滑過**：將 `#featurecardPanel` 與 `[id*="featurecard"]` 納入常駐預設隱藏規則（`body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible)` 與 `body.mygmap-mobile-mode.mygmap-viewer-mode`，維持 `opacity: 0 !important; pointer-events: none !important;` 而不使用 `display: none` / `visibility: hidden` 以確保 JS 可正常擷取 POI），並於閱讀模式停用 `#featurecardPanel` 及其子節點的 `transition` / `animation` / `box-shadow`，杜絕關閉過程中移除 `mygmap-pin-view-hidden` 瞬間讓原始卡片滑過畫面。
+    - **修復 Sprite 紅勾選框**：針對 Google `/viewer` 採 CSS Sprite / 偽元素繪製之 `[role="checkbox"]`，自動標記 `data-mygmap-viewer-theme="accent-sprite"` 並於 CSS 套用 `filter: hue-rotate(210deg) saturate(1.25) !important;` 精準轉為 Google 藍（切回「原始桌面排版」逃生門時 100% 自動清除所有 `data-mygmap-viewer-*` 屬性）。
+  - `app/src/test/java/com/guiterevent/mygmap/JsBridgeAndAssetsTest.kt` & `scripts/test_inject_dom.mjs`：
+    - 於 `JsBridgeAndAssetsTest.kt` 補齊 Phase 19 資產斷言（防 `[role="checkbox"]` 與一般 `[role="button"]` 撐大、`data-mygmap-viewer-theme="header"/"accent"/"accent-sprite"`、`data-mygmap-viewer-hidden="true"`、`data-mygmap-viewer-content="true"` 禁止 `min-height: 100%` / `height: 100%`、`#featurecardPanel` 常駐隱藏與 `transition: none !important;`）。
+    - 於 `scripts/test_inject_dom.mjs` 新增第 14～16 題 Phase 19 回歸測試（涵蓋紅頭/紅勾選框主題轉換、隱藏頭像與瀏覽次數／上次發佈時間／☆／分享／編輯、Sprite 勾選框轉藍、抽屜未展開 `0x0` 狀態下含 `Starbucks Coffee Company` 與 `googleusercontent` 圖片之同層兄弟 POI 清單絕對保護，以及 `setMobileMode(false)` 逃生門 100% 清除）。
+- **驗證結果與注意事項（三道自動自測關卡全數 PASS，版本標記 `v1.1.0 (versionCode=21)`，未打包 APK）**：
+  1. `node --check app/src/main/assets/inject_script.js`：**PASS**（exit code 0，JS 語法零錯誤）。
+  2. `node scripts/test_inject_dom.mjs`：**PASS**（**16/16 passed, 0 failed**）。
+  3. `cmd /c build.bat test --no-explorer`（`gradlew testDebugUnitTest`，使用純開源 Eclipse Adoptium Temurin 21.0.13）：**PASS**（`BUILD SUCCESSFUL in 9s`，未執行 APK 打包）。

@@ -728,6 +728,9 @@
         // 6. Phase 14：解鎖圖層面板向上私有外殼父層 (layer-panel-shell)
         syncLayerPanelShells();
 
+        // 7. Phase 19：統一閱讀模式 (/viewer) 紅色標頭與強調元件為編輯模式 Google 藍配色
+        applyViewerThemeParity();
+
         return foundSummary;
     }
 
@@ -1059,6 +1062,404 @@
     }
 
     /**
+     * Phase 19：解析 CSS rgb(...) / rgba(...) / #RRGGBB 色彩，供閱讀模式配色偵測使用
+     */
+    function parseRgbColor(colorStr) {
+        if (!colorStr || typeof colorStr !== 'string') return null;
+        var trimmed = colorStr.trim();
+        if (!trimmed || trimmed === 'transparent' || trimmed === 'none') return null;
+        var match = trimmed.match(/rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d*(?:\.\d+)?))?\s*\)/i);
+        if (match) {
+            var r = parseFloat(match[1]);
+            var g = parseFloat(match[2]);
+            var b = parseFloat(match[3]);
+            var a = match[4] !== undefined ? parseFloat(match[4]) : 1;
+            if (!isFinite(r) || !isFinite(g) || !isFinite(b) || !isFinite(a) || a <= 0.05) {
+                return null;
+            }
+            return { r: r, g: g, b: b, a: a };
+        }
+        var hexMatch = trimmed.match(/^#([0-9a-f]{6})$/i);
+        if (hexMatch) {
+            var hex = hexMatch[1];
+            return {
+                r: parseInt(hex.slice(0, 2), 16),
+                g: parseInt(hex.slice(2, 4), 16),
+                b: parseInt(hex.slice(4, 6), 16),
+                a: 1
+            };
+        }
+        return null;
+    }
+
+    /**
+     * Phase 19：判斷色彩是否屬於 Google 我的地圖 /viewer 舊版招牌紅色系
+     * （涵蓋 #DB4437、#D93025、#C5221F、#D14836、#A52714、#E53935）
+     */
+    function isGoogleViewerRedColor(colorStr) {
+        var rgb = parseRgbColor(colorStr);
+        if (!rgb) return false;
+        return rgb.r >= 165 && rgb.g <= 100 && rgb.b <= 95 && (rgb.r - rgb.g) >= 70;
+    }
+
+    /**
+     * Phase 19：統一「🔒 閱讀模式 (/viewer)」配色與版面配置，徹底看齊「✏️ 編輯模式 (/edit)」
+     * - 僅當 isMyMapsViewerPage() && helperState.mobileMode 時執行：
+     *   1. 頂部紅色/頭像標頭列（含 ≡、頭像、截斷地圖名稱、作者名、⋮）-> 標記 header 並隱藏 (data-mygmap-viewer-hidden="true")
+     *   2. 上半部冗餘資訊與按鈕（瀏覽次數、☆、上次發佈時間、分享、編輯）-> 隱藏 (data-mygmap-viewer-hidden="true")
+     *   3. 同層圖層清單容器 -> 標記 data-mygmap-viewer-content="true" 消除頂部留白，直接由清爽白底圖層清單開始
+     *   4. 紅色勾選框 ([role="checkbox"])：背景色為紅者標記 accent；Sprite/偽元素/SVG 紅勾選框標記 accent-sprite，統一轉 Google 藍
+     * - 嚴格黃金防呆：凡包含 [role="checkbox"] / input[type="checkbox"] 或位於第一個圖層勾選框下方之清單項目，絕不隱藏！
+     * - 非閱讀模式或切換回「原始桌面排版」(CSS Bypass 逃生門) 時自動清除所有 data-mygmap-viewer-* 屬性。
+     */
+    function applyViewerThemeParity() {
+        try {
+            var existingTagged = document.querySelectorAll(
+                '[data-mygmap-viewer-theme], [data-mygmap-viewer-hidden], [data-mygmap-viewer-content]'
+            );
+            for (var c = 0; c < existingTagged.length; c++) {
+                existingTagged[c].removeAttribute('data-mygmap-viewer-theme');
+                existingTagged[c].removeAttribute('data-mygmap-viewer-hidden');
+                existingTagged[c].removeAttribute('data-mygmap-viewer-content');
+            }
+
+            if (!isMyMapsViewerPage() || !helperState.mobileMode) {
+                return { headers: 0, accents: 0, hidden: 0 };
+            }
+
+            function hasLayerCheckbox(node) {
+                if (!node || node.nodeType !== 1) return false;
+                if (node.getAttribute && node.getAttribute('role') === 'checkbox') return true;
+                if (node.tagName === 'INPUT' && (node.getAttribute && node.getAttribute('type') === 'checkbox')) return true;
+                if (typeof node.querySelector === 'function') {
+                    return Boolean(node.querySelector('[role="checkbox"], input[type="checkbox"]'));
+                }
+                return false;
+            }
+
+            function isInsideHiddenViewerNode(node, stopRoot) {
+                var cur = node;
+                while (cur && cur !== stopRoot && cur !== document.body && cur !== document.documentElement) {
+                    if (cur.getAttribute && cur.getAttribute('data-mygmap-viewer-hidden') === 'true') {
+                        return true;
+                    }
+                    cur = cur.parentElement;
+                }
+                return false;
+            }
+
+            function isNodeStrictlyBeforeInDom(nodeA, nodeB, commonRoot) {
+                if (!nodeA || !nodeB || nodeA === nodeB) return false;
+                if (typeof nodeA.contains === 'function' && nodeA.contains(nodeB)) return false;
+                if (typeof nodeB.contains === 'function' && nodeB.contains(nodeA)) return false;
+                if (typeof nodeA.compareDocumentPosition === 'function') {
+                    // DOCUMENT_POSITION_FOLLOWING = 4 (nodeB 嚴格位於 nodeA 之後)
+                    return Boolean(nodeA.compareDocumentPosition(nodeB) & 4);
+                }
+                var walkRoot = commonRoot || document.body || document.documentElement;
+                if (!walkRoot) return false;
+                var foundA = false;
+                var stack = [walkRoot];
+                while (stack.length > 0) {
+                    var cur = stack.pop();
+                    if (cur === nodeA) {
+                        foundA = true;
+                        continue;
+                    }
+                    if (cur === nodeB) {
+                        return foundA;
+                    }
+                    var ch = cur.children || [];
+                    for (var idx = ch.length - 1; idx >= 0; idx--) {
+                        stack.push(ch[idx]);
+                    }
+                }
+                return false;
+            }
+
+            function findFirstLayerCheckbox(rootEl) {
+                if (!rootEl || typeof rootEl.querySelector !== 'function') return null;
+                return rootEl.querySelector('[role="checkbox"], input[type="checkbox"]');
+            }
+
+            function findFirstLayerCheckboxTop(rootEl) {
+                if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return null;
+                var cbs = rootEl.querySelectorAll('[role="checkbox"], input[type="checkbox"]');
+                var minTop = null;
+                for (var i = 0; i < cbs.length; i++) {
+                    var r = cbs[i].getBoundingClientRect ? cbs[i].getBoundingClientRect() : null;
+                    if (r && r.height > 0 && (minTop === null || r.top < minTop)) {
+                        minTop = r.top;
+                    }
+                }
+                return minTop;
+            }
+
+            function promoteToSafeViewerChromeContainer(startNode, rootEl, firstCheckbox, firstCheckboxTop, rootTop, maxHeight) {
+                if (!startNode || !firstCheckbox || startNode === rootEl) return null;
+                if (hasLayerCheckbox(startNode) || containsMapOrEditorRoot(startNode)) return null;
+                if (!isNodeStrictlyBeforeInDom(startNode, firstCheckbox, rootEl)) return null;
+                var best = startNode;
+                var curr = startNode.parentElement;
+                while (curr && curr !== rootEl && curr !== document.body && curr !== document.documentElement) {
+                    if (hasLayerCheckbox(curr) || containsMapOrEditorRoot(curr)) {
+                        break;
+                    }
+                    if (!isNodeStrictlyBeforeInDom(curr, firstCheckbox, rootEl)) {
+                        break;
+                    }
+                    var cRect = curr.getBoundingClientRect ? curr.getBoundingClientRect() : null;
+                    if (cRect) {
+                        if (maxHeight && cRect.height > maxHeight) {
+                            break;
+                        }
+                        if (firstCheckboxTop !== null && firstCheckboxTop > rootTop + 20 && cRect.bottom > firstCheckboxTop + 16) {
+                            break;
+                        }
+                    }
+                    best = curr;
+                    curr = curr.parentElement;
+                }
+                return best;
+            }
+
+            var drawerRoots = [];
+            var allRoots = [];
+            var addRoot = function (node, isDrawer) {
+                if (node && node.nodeType === 1) {
+                    if (allRoots.indexOf(node) === -1) {
+                        allRoots.push(node);
+                    }
+                    if (isDrawer && drawerRoots.indexOf(node) === -1) {
+                        drawerRoots.push(node);
+                    }
+                }
+            };
+            var layerPanels = document.querySelectorAll('[data-mygmap-role="layer-panel"]');
+            for (var lp = 0; lp < layerPanels.length; lp++) {
+                addRoot(layerPanels[lp], true);
+            }
+            addRoot(document.getElementById('legendPanel'), true);
+            addRoot(document.getElementById('featurecardPanel'), false);
+
+            var visited = typeof Set === 'function' ? new Set() : null;
+            var visitedList = visited ? null : [];
+            var headerCount = 0;
+            var accentCount = 0;
+            var hiddenCount = 0;
+
+            // Pass 1：偵測舊版紅色頂部標頭列與紅色強調/勾選框元件
+            for (var rIdx = 0; rIdx < allRoots.length; rIdx++) {
+                var root = allRoots[rIdx];
+                var isDrawerRoot = drawerRoots.indexOf(root) !== -1;
+                var rootRect = root.getBoundingClientRect ? root.getBoundingClientRect() : { top: 0 };
+                var rootTop = typeof rootRect.top === 'number' ? rootRect.top : 0;
+                var firstCbNode = isDrawerRoot ? findFirstLayerCheckbox(root) : null;
+                var firstCbTop = isDrawerRoot ? findFirstLayerCheckboxTop(root) : null;
+
+                var nodes = [root];
+                if (typeof root.querySelectorAll === 'function') {
+                    var descendants = root.querySelectorAll('*');
+                    for (var d = 0; d < descendants.length; d++) {
+                        nodes.push(descendants[d]);
+                    }
+                }
+
+                for (var n = 0; n < nodes.length; n++) {
+                    var el = nodes[n];
+                    if (!el || el.nodeType !== 1) continue;
+                    if (visited) {
+                        if (visited.has(el)) continue;
+                        visited.add(el);
+                    } else {
+                        if (visitedList.indexOf(el) !== -1) continue;
+                        visitedList.push(el);
+                    }
+
+                    var computed = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                    if (!computed || computed.display === 'none') continue;
+
+                    var role = (el.getAttribute && el.getAttribute('role')) || '';
+                    var checkboxHost = role === 'checkbox'
+                        ? el
+                        : (typeof el.closest === 'function' ? el.closest('[role="checkbox"]') : null);
+                    var isCheckboxNode = Boolean(checkboxHost);
+                    var isUncheckedCheckbox = Boolean(
+                        checkboxHost && checkboxHost.getAttribute && checkboxHost.getAttribute('aria-checked') === 'false'
+                    );
+
+                    var bgRed = isGoogleViewerRedColor(computed.backgroundColor);
+                    if (bgRed) {
+                        if (isUncheckedCheckbox) continue;
+                        if (isCheckboxNode) {
+                            el.setAttribute('data-mygmap-viewer-theme', 'accent');
+                            accentCount++;
+                        } else {
+                            var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0, top: 0 };
+                            var isHeaderBar =
+                                (rect.height >= 36 && rect.width >= 140) ||
+                                (rect.width >= 140 && rect.height >= 24 && rect.top <= rootTop + 24);
+                            if (isHeaderBar) {
+                                el.setAttribute('data-mygmap-viewer-theme', 'header');
+                                headerCount++;
+                                if (isDrawerRoot && firstCbNode && el !== root && !hasLayerCheckbox(el) && isNodeStrictlyBeforeInDom(el, firstCbNode, root)) {
+                                    var safeHeaderWrap = promoteToSafeViewerChromeContainer(el, root, firstCbNode, firstCbTop, rootTop, 160);
+                                    if (safeHeaderWrap) {
+                                        safeHeaderWrap.setAttribute('data-mygmap-viewer-hidden', 'true');
+                                        hiddenCount++;
+                                    }
+                                    el.setAttribute('data-mygmap-viewer-hidden', 'true');
+                                }
+                            } else {
+                                el.setAttribute('data-mygmap-viewer-theme', 'accent');
+                                accentCount++;
+                            }
+                        }
+                    } else if (isCheckboxNode && !isUncheckedCheckbox && isGoogleViewerRedColor(computed.borderColor)) {
+                        el.setAttribute('data-mygmap-viewer-theme', 'accent-border');
+                        accentCount++;
+                    }
+                }
+            }
+
+            // Pass 2：針對閱讀模式圖層抽屜，移除「嚴格位於第一個圖層 checkbox 之前」的頭像標頭列與
+            // 「瀏覽次數／☆／上次發佈時間／分享／編輯」，並補強 CSS Sprite 紅勾選框轉為 Google 藍 + 消除頂部留白
+            var viewerMetaRegex = /(瀏覽次數|浏览次数|上次發佈時間|上次发布时间|上次編輯時間|上次编辑时间|上次更新時間|\b\d[\d,.\s]*\s*views?\b|published\s+on|last\s+edited|last\s+updated)/i;
+            var viewerActionExactRegex = /^(分享|share|編輯|编辑|edit|加星號|取消星號|加上星號|移除星號|star|unstar|收藏|取消收藏)$/i;
+            var viewerActionLabelRegex = /^(分享|share|share\s+map|分享地圖|編輯|编辑|edit|edit\s+map|編輯地圖|加星號|取消星號|加上星號|移除星號|star|unstar|star\s+this\s+map|收藏|取消收藏)$/i;
+            var viewerHeaderControlLabelRegex = /(收合|collapse|選單|menu|更多選項|more\s+options)/i;
+
+            for (var drIdx = 0; drIdx < drawerRoots.length; drIdx++) {
+                var drawerRoot = drawerRoots[drIdx];
+                var drRect = drawerRoot.getBoundingClientRect ? drawerRoot.getBoundingClientRect() : { top: 0 };
+                var drTop = typeof drRect.top === 'number' ? drRect.top : 0;
+                var firstLayerCb = findFirstLayerCheckbox(drawerRoot);
+                var firstLayerCbTop = findFirstLayerCheckboxTop(drawerRoot);
+
+                // 2a. 補強 CSS Sprite / 偽元素繪製之 [role="checkbox"]（未透過 backgroundColor/borderColor 變色者）
+                if (typeof drawerRoot.querySelectorAll === 'function') {
+                    var checkboxes = drawerRoot.querySelectorAll('[role="checkbox"]');
+                    for (var cbIdx = 0; cbIdx < checkboxes.length; cbIdx++) {
+                        var cbEl = checkboxes[cbIdx];
+                        if (!cbEl || cbEl.getAttribute('aria-checked') === 'false') continue;
+                        var cbTheme = cbEl.getAttribute('data-mygmap-viewer-theme');
+                        if (cbTheme === 'accent' || cbTheme === 'accent-border') continue;
+                        if (cbEl.querySelector && cbEl.querySelector('[data-mygmap-viewer-theme="accent"], [data-mygmap-viewer-theme="accent-border"]')) {
+                            continue;
+                        }
+                        cbEl.setAttribute('data-mygmap-viewer-theme', 'accent-sprite');
+                        accentCount++;
+                    }
+                }
+
+                // 2b. 僅當圖層清單 checkbox 已存在時，才隱藏「DOM 樹順序嚴格位於第一個 checkbox 之前」的上半部區塊
+                //     數學保證：凡位於第一個圖層 checkbox 之後之所有圖層列、同層兄弟 POI 清單、Starbucks 等地點與圖示 100% 絕不觸碰！
+                if (!firstLayerCb) {
+                    continue;
+                }
+
+                var drNodes = typeof drawerRoot.querySelectorAll === 'function' ? drawerRoot.querySelectorAll('*') : [];
+                for (var dn = 0; dn < drNodes.length; dn++) {
+                    var node = drNodes[dn];
+                    if (!node || node.nodeType !== 1 || node === drawerRoot) continue;
+                    if (hasLayerCheckbox(node) || containsMapOrEditorRoot(node)) continue;
+                    if (!isNodeStrictlyBeforeInDom(node, firstLayerCb, drawerRoot)) continue;
+                    if (isInsideHiddenViewerNode(node, drawerRoot)) continue;
+
+                    var nRect = node.getBoundingClientRect ? node.getBoundingClientRect() : { top: 0, bottom: 0, width: 0, height: 0 };
+                    if (firstLayerCbTop !== null && firstLayerCbTop > drTop + 20 && nRect.top >= firstLayerCbTop - 2) {
+                        continue;
+                    }
+
+                    var shouldHide = false;
+                    var maxPromoteHeight = 280;
+
+                    // 規則 1：頂部頭像 <img> 或頂部選單按鈕
+                    if (node.tagName === 'IMG') {
+                        var imgSrc = (node.getAttribute && node.getAttribute('src')) || '';
+                        var isAvatarUrl = /googleusercontent\.com|ggpht\.com|photo|avatar/i.test(imgSrc);
+                        var isTopCompactImg = nRect.top <= drTop + 96 && nRect.width >= 20 && nRect.width <= 80 && nRect.height >= 20 && nRect.height <= 80;
+                        if (isAvatarUrl || isTopCompactImg) {
+                            shouldHide = true;
+                            maxPromoteHeight = 160;
+                        }
+                    }
+
+                    var labelCandidates = [
+                        (node.getAttribute && node.getAttribute('aria-label')) || '',
+                        (node.getAttribute && node.getAttribute('data-tooltip')) || '',
+                        (node.getAttribute && node.getAttribute('title')) || ''
+                    ];
+                    if (!shouldHide) {
+                        for (var lc = 0; lc < labelCandidates.length; lc++) {
+                            var lbl = labelCandidates[lc].replace(/\s+/g, ' ').trim();
+                            if (!lbl) continue;
+                            if (viewerActionLabelRegex.test(lbl)) {
+                                shouldHide = true;
+                                break;
+                            }
+                            if (nRect.top <= drTop + 80 && viewerHeaderControlLabelRegex.test(lbl)) {
+                                shouldHide = true;
+                                maxPromoteHeight = 160;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!shouldHide) {
+                        var txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
+                        if (txt.length > 0 && txt.length <= 180 && viewerMetaRegex.test(txt)) {
+                            shouldHide = true;
+                        } else if (txt.length > 0 && txt.length <= 24 && viewerActionExactRegex.test(txt)) {
+                            shouldHide = true;
+                        }
+                    }
+
+                    if (shouldHide) {
+                        var hideWrap = promoteToSafeViewerChromeContainer(node, drawerRoot, firstLayerCb, firstLayerCbTop, drTop, maxPromoteHeight);
+                        if (hideWrap) {
+                            if (hideWrap.getAttribute('data-mygmap-viewer-hidden') !== 'true') {
+                                hideWrap.setAttribute('data-mygmap-viewer-hidden', 'true');
+                                hiddenCount++;
+                            }
+                        } else if (node.getAttribute('data-mygmap-viewer-hidden') !== 'true') {
+                            node.setAttribute('data-mygmap-viewer-hidden', 'true');
+                            hiddenCount++;
+                        }
+                    }
+                }
+
+                // 2c. 消除隱藏標頭後之頂部留白：僅針對抽屜直接子容器或絕對定位之捲動主體標記 viewer-content（絕不拉高內層圖層列）
+                if (typeof drawerRoot.querySelectorAll === 'function') {
+                    var hiddenEls = drawerRoot.querySelectorAll('[data-mygmap-viewer-hidden="true"]');
+                    for (var h = 0; h < hiddenEls.length; h++) {
+                        var hParent = hiddenEls[h].parentElement;
+                        if (!hParent || (hParent !== drawerRoot && !drawerRoot.contains(hParent))) continue;
+                        var siblings = hParent.children || [];
+                        for (var sb = 0; sb < siblings.length; sb++) {
+                            var sib = siblings[sb];
+                            if (!sib || sib === hiddenEls[h]) continue;
+                            if (sib.getAttribute && sib.getAttribute('data-mygmap-viewer-hidden') === 'true') continue;
+                            if (!hasLayerCheckbox(sib) || containsMapOrEditorRoot(sib)) continue;
+                            var sibStyle = window.getComputedStyle ? window.getComputedStyle(sib) : null;
+                            var isDirectDrawerChild = (hParent === drawerRoot);
+                            var isPositionedContainer = Boolean(sibStyle && (sibStyle.position === 'absolute' || sibStyle.position === 'fixed'));
+                            if (isDirectDrawerChild || isPositionedContainer) {
+                                sib.setAttribute('data-mygmap-viewer-content', 'true');
+                            }
+                        }
+                    }
+                }
+            }
+
+            return { headers: headerCount, accents: accentCount, hidden: hiddenCount };
+        } catch (err) {
+            console.warn('[MyGMap] applyViewerThemeParity error:', err);
+            return { headers: 0, accents: 0, hidden: 0 };
+        }
+    }
+
+    /**
      * 套用 body class 狀態 (mygmap-mobile-mode, mygmap-drawer-open / mygmap-drawer-closed, mygmap-inspect-mode)
      */
     function applyBodyClasses() {
@@ -1108,6 +1509,9 @@
         // Phase 14：同步私有父層容器標記與遮罩邊界
         syncLayerPanelShells();
         syncDrawerBackdropBounds();
+
+        // Phase 19：同步閱讀模式配色與編輯模式看齊（關閉手機排版時自動清除屬性）
+        applyViewerThemeParity();
     }
 
     /**
@@ -4862,6 +5266,7 @@
             scanAndTagDom();
             syncLayerPanelShells();
             applyBodyClasses();
+            applyViewerThemeParity();
             syncDrawerBackdropBounds();
             reportDrawerState();
             if (helperState.drawerOpen) {
@@ -5097,7 +5502,10 @@
         checkAccidentalEditAfterInteraction: checkAccidentalEditAfterInteraction,
         isUndoButtonEnabled: isUndoButtonEnabled,
         isMyMapsEditPage: isMyMapsEditPage,
-        isMyMapsViewerPage: isMyMapsViewerPage
+        isMyMapsViewerPage: isMyMapsViewerPage,
+
+        /** Phase 19：統一閱讀模式 (/viewer) 配色與編輯模式看齊 */
+        applyViewerThemeParity: applyViewerThemeParity
     };
 
     /**

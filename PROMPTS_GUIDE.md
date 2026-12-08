@@ -974,3 +974,62 @@
    - 三道自測全部 PASS 後，更新 `PROJECT_PLAN.md`：將 Phase 18 勾選為 `[x]`，並在「Phase 18 交接紀錄」貼上三道自測的實測結果摘要。
 ```
 
+---
+
+## 【Phase 19 Prompt】修復圖層抽屜勾選框過大跑版（閱讀/編輯雙模式），並統一「🔒 閱讀模式」配色與版面看齊「✏️ 編輯模式」（含三道強制自測關卡，嚴禁打包 APK）
+
+```markdown
+請先完整閱讀專案根目錄下的 `PROJECT_PLAN.md`（包含「給 AI 助手的特別指令」之三道自動自測關卡與最新的 Phase 19 規格），並檢視現有的 `app/src/main/assets/inject_style.css`、`app/src/main/assets/inject_script.js`、`MyMapScreen.kt`、`JsBridgeAndAssetsTest.kt` 與 `scripts/test_inject_dom.mjs`。
+
+現在請直接修改專案中的檔案，執行 **Phase 19：徹底修復閱讀與編輯模式圖層抽屜「勾選框過大跑版卡到其他元素」問題，並將閱讀模式的配色配置統一與編輯模式看齊**（注意：請務必直接寫入修改 `d:\CodeBase\GuiterEvent\MyGMap_guiter` 下的檔案；**嚴禁執行打包 APK 的 `build.bat` / `assembleDebug`**，但**必須親自跑完底部的三道自動自測關卡全數 PASS 後才可回報完成**）。
+
+### 🔍 實機截圖抓出的三大具體問題（務必全部修正）：
+1. **圖層勾選框 (`[role="checkbox"]`) 過大且嚴重跑版（閱讀/編輯雙模式皆中招）**：
+   - `inject_style.css` 第 330~340 行對 `[data-mygmap-role="layer-panel"] [role="checkbox"]` 與 `#featurelist-pane [role="checkbox"]` 強制設定了 `min-height: 36px !important; min-width: 36px !important; display: inline-flex !important;`，把 Google 我的地圖原本 `16px~18px` 的核取方塊／CSS Sprite 硬撐成巨大歪斜方塊，導致卡到相鄰圖層名稱與按鈕！
+   - 同區段第 342~352 行對所有 `[role="button"]` 無差別套用 `min-height: 36px; min-width: 36px; padding: 4px 8px;`，也造成抽屜內緊湊的小圖示與按鈕互相擠壓跑版。
+2. **「🔒 閱讀模式 (`/viewer`)」預設是紅底標頭與紅色勾選框，與「✏️ 編輯模式 (`/edit`)」的藍色/清爽白底配色不一致**：
+   - Google 我的地圖 `/viewer` 的 `#legendPanel` 頂部標題列與核取方塊預設是舊版紅色 (`#DB4437` / `#D93025` / `#C5221F`)，需統一改為與編輯模式及 App 原生介面一致的 **Google 藍 (`#1A73E8`) ＋ 俐落白底／深岩灰文字 (`#1E293B`)** 風格！
+3. **展開圖層抽屜時，右下角綠色「📍 標記目前位置」FAB 會壓在清單文字上**：
+   - 當 `isDrawerOpen == true` 或 `isReadOnlyViewerMode == true` 時，應隱藏右下角 FAB，讓圖層清單底部完整清晰、不被遮擋。
+
+---
+
+### 🛠️ 本階段實作要求：
+
+1. **徹底修復圖層抽屜勾選框與列表按鈕跑版 (`assets/inject_style.css`)**：
+   - **移除 `[role="checkbox"]` 的強制放大尺寸規則**：
+     - 刪除 `body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] [role="checkbox"]` 與 `#featurelist-pane [role="checkbox"]` 上的 `min-height: 36px !important;`、`min-width: 36px !important;`、`display: inline-flex !important;`、`align-items`、`justify-content`！
+     - 僅保留 `cursor: pointer !important; pointer-events: auto !important; flex-shrink: 0 !important;`，讓閱讀模式與編輯模式的圖層勾選框都 100% 恢復原本俐落精準的比例，絕不放大歪斜或卡到其他元素！
+   - **修正抽屜內一般 `[role="button"]` 過度撐大問題**：
+     - 移除對一般 `[data-mygmap-role="layer-panel"] [role="button"]`、`#featurelist-pane [role="button"]`、`#legendPanel [role="button"]` 的強制 `min-width: 36px !important; min-height: 36px !important; padding: 4px 8px !important;`（僅保留 `cursor: pointer !important; pointer-events: auto !important;`），避免把列表內的緊湊圖示、折疊箭頭或三點選單撐爆跑版；僅對明確的大型動作按鈕（如 `[id*="add-layer"]`、`[id*="import"]`）保留舒適高度與內距。
+   - 確保 `#legendPanel` 與 `#featurelist-pane` 內的圖層列與地點列保持 `overflow-x: hidden !important; box-sizing: border-box !important;`，文字過長自動省略或安全換行、絕不互相重疊。
+
+2. **統一「🔒 閱讀模式 (`/viewer`)」配色與「✏️ 編輯模式 (`/edit`)」看齊 (`assets/inject_script.js` & `assets/inject_style.css`)**：
+   - 在 `inject_script.js` 新增並於 `window.MyGMapHelper` 公開 **`applyViewerThemeParity()`**：
+     - 僅當 `isMyMapsViewerPage() && helperState.mobileMode` 時執行（非閱讀模式或切換「原始桌面排版」逃生門時自動清除所有 `data-mygmap-viewer-theme` 屬性）。
+     - 掃描 `[data-mygmap-role="layer-panel"]`、`#legendPanel`（及 `#featurecardPanel` 若存在）內的可見元素，透過 `window.getComputedStyle(el).backgroundColor` 解析 `rgb(r, g, b)`：
+       - 若偵測到 Google Viewer 招牌紅色系背景（判斷條件例如 `r >= 165 && g <= 100 && b <= 95 && (r - g) >= 70`，涵蓋 `#DB4437`、`#D93025`、`#C5221F`、`#D14836`、`#A52714`、`#E53935`）：
+         - 若為頂部標頭列（例如元素高度 `>= 36` 且寬度 `>= 140`，或位於抽屜最上方），標記 `data-mygmap-viewer-theme="header"`。
+         - 若為核取方塊 (`[role="checkbox"]`) 或其他紅色小強調元件，標記 `data-mygmap-viewer-theme="accent"`。
+     - 於 `scanAndTagDom()`、`applyBodyClasses()` 與 `setDrawerOpen()` 時自動呼叫 `applyViewerThemeParity()`。
+   - 在 `inject_style.css`（嚴格限定於 `body.mygmap-mobile-mode.mygmap-viewer-mode` 下，維持 CSS Bypass 逃生門）：
+     - `[data-mygmap-viewer-theme="header"]`：統一改為與編輯模式／App 視覺一致的 **Google 藍漸層或純淨深藍 (`background-color: #1A73E8 !important; color: #FFFFFF !important;`)**，其內文字與圖示保持清晰白色。
+     - `[data-mygmap-viewer-theme="accent"]`：統一改為 **Google 藍 (`background-color: #1A73E8 !important; border-color: #1A73E8 !important;`)**，徹底消除突兀的紅色勾選框！
+     - 閱讀模式抽屜內的連結與按鈕文字（如「分享」、「編輯」）統一維持清晰 Google 藍 (`#1A73E8`)，背景與卡片維持俐落白底 (`#FFFFFF`) 與淺灰分隔線 (`#E2E8F0`)，與編輯模式視覺 100% 統一。
+
+3. **抽屜展開與閱讀模式隱藏右下角 FAB 防遮擋 (`ui/MyMapScreen.kt`)**：
+   - 檢查 `MyMapScreen.kt` 的 `floatingActionButton` 顯示條件，確認只要 `isDrawerOpen == true` 或 `isReadOnlyViewerMode == true` 或 `showSelectedPinCard == true` 時都不顯示右下角「📍 標記目前位置」FAB，徹底避免壓在抽屜列表文字上。
+
+4. **更新測試並強制通過「三道自動自測關卡」（嚴禁打包 APK）**：
+   - 更新 `JsBridgeAndAssetsTest.kt`：
+     - 確認 `inject_style.css` 不再對 `[role="checkbox"]` 強制套用 `min-width: 36px` / `min-height: 36px`（防止勾選框過大跑版回歸）。
+     - 確認 `inject_style.css` 包含 `data-mygmap-viewer-theme="header"` 與 `data-mygmap-viewer-theme="accent"` 之 `#1A73E8` 統一配色規則，且 `inject_script.js` 包含 `applyViewerThemeParity`。
+   - 在 `scripts/test_inject_dom.mjs` 新增 Phase 19 回歸測試：
+     - 模擬 `/maps/d/viewer?mid=123` 的 `#legendPanel`，內含紅色標頭 (`rgb(219, 68, 55)`, 寬 300 高 56) 與紅色 `[role="checkbox"]` (`rgb(219, 68, 55)`, 寬 18 高 18)，驗證呼叫 `scanAndTagDom()` 後標頭正確標記為 `data-mygmap-viewer-theme="header"`、勾選框正確標記為 `data-mygmap-viewer-theme="accent"`，且切回「原始桌面排版 (`setMobileMode(false)`)」時自動清除該屬性！
+   - **必須親自依序執行以下三道自動自測關卡並全數 PASS（嚴禁執行打包 APK 的 `build.bat` / `assembleDebug`）**：
+     1. `node --check app/src/main/assets/inject_script.js`
+     2. `node scripts/test_inject_dom.mjs`
+     3. `cmd /c build.bat test --no-explorer`（僅跑 Kotlin 編譯與全部 JUnit 單元測試，不打包 APK、不進版）
+   - 三道自測全部 PASS 後，更新 `PROJECT_PLAN.md`：將 Phase 19 勾選為 `[x]`，並在「Phase 19 交接紀錄」貼上三道自測的實測結果摘要。
+```
+

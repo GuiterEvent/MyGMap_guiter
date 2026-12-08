@@ -326,38 +326,57 @@ body.mygmap-mobile-mode .goog-toolbar-menu-button {
     border-radius: 6px !important;
 }
 
-/* 3.4 圖層面板內的核取方塊、操作按鈕與三點選單熱區優化（避免暴力硬撐整列造成跑版） */
+/* 3.4 Phase 19：圖層面板內的核取方塊與一般列表按鈕保持 Google 原生俐落尺寸，嚴禁硬撐 36px 造成跑版 */
 body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] [role="checkbox"],
-body.mygmap-mobile-mode #featurelist-pane [role="checkbox"] {
-    min-height: 36px !important;
-    min-width: 36px !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
+body.mygmap-mobile-mode #featurelist-pane [role="checkbox"],
+body.mygmap-mobile-mode #legendPanel [role="checkbox"] {
     cursor: pointer !important;
     pointer-events: auto !important;
-    box-sizing: border-box !important;
+    flex-shrink: 0 !important;
 }
 
 body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] button,
-body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] [role="button"]:not([class*="row"]):not([class*="item"]):not([class*="entry"]),
+body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] [role="button"],
 body.mygmap-mobile-mode #featurelist-pane button,
-body.mygmap-mobile-mode #featurelist-pane [role="button"]:not([class*="row"]):not([class*="item"]):not([class*="entry"]) {
-    min-height: 36px !important;
-    min-width: 36px !important;
-    padding: 4px 8px !important;
-    box-sizing: border-box !important;
+body.mygmap-mobile-mode #featurelist-pane [role="button"],
+body.mygmap-mobile-mode #legendPanel button,
+body.mygmap-mobile-mode #legendPanel [role="button"] {
     cursor: pointer !important;
     pointer-events: auto !important;
 }
 
-/* 對新增圖層、匯入、樣式操作等重點按鈕適度放寬 */
+/* 僅對明確的大型動作按鈕（新增圖層、匯入）保留舒適高度與內距 */
 body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] [id*="add-layer"],
 body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] [id*="import"],
 body.mygmap-mobile-mode #featurelist-pane [id*="add-layer"],
 body.mygmap-mobile-mode #featurelist-pane [id*="import"] {
     min-height: 40px !important;
     padding: 6px 12px !important;
+    box-sizing: border-box !important;
+}
+
+/* Phase 19：確保 #legendPanel 與 #featurelist-pane 內的圖層列與地點列不水平溢出且文字安全換行/省略 */
+body.mygmap-mobile-mode [data-mygmap-role="layer-panel"],
+body.mygmap-mobile-mode #featurelist-pane,
+body.mygmap-mobile-mode #legendPanel {
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+}
+
+body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] > div,
+body.mygmap-mobile-mode #featurelist-pane > div,
+body.mygmap-mobile-mode #legendPanel > div,
+body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] [role="treeitem"],
+body.mygmap-mobile-mode [data-mygmap-role="layer-panel"] [role="listitem"],
+body.mygmap-mobile-mode #featurelist-pane [role="treeitem"],
+body.mygmap-mobile-mode #featurelist-pane [role="listitem"],
+body.mygmap-mobile-mode #legendPanel [role="treeitem"],
+body.mygmap-mobile-mode #legendPanel [role="listitem"] {
+    max-width: 100% !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+    overflow-wrap: break-word;
+    word-break: break-word;
 }
 
 /* 3.5 圖釘資訊氣泡窗 (InfoWindow) Phase 12 行動版美化、防裁字與觸控按鈕列優化 */
@@ -517,15 +536,20 @@ body.mygmap-mobile-mode .gm-style-iw button.gm-ui-hover-effect {
     border-radius: 50% !important;
 }
 
-/* Phase 12 & Phase 16：手機模式下預設常駐隱藏原網頁白色氣泡窗（僅於原網頁編輯逃生門
- * mygmap-pin-editing 或搜尋結果綠釘 mygmap-addtomap-visible 時顯示），從點擊圖釘第 0ms 起
- * 徹底杜絕原網頁氣泡窗先閃現跳動再被隱藏的問題；嚴禁使用 display:none，確保 JS 可正常讀寫 DOM */
+/* Phase 12 & Phase 16 & Phase 19：手機模式下預設常駐隱藏原網頁白色氣泡窗與 /viewer 詳情卡 (#featurecardPanel)
+ * （僅於原網頁編輯逃生門 mygmap-pin-editing 或搜尋結果綠釘 mygmap-addtomap-visible 時顯示），
+ * 從點擊圖釘第 0ms 到按 X 關閉收合動畫結束全程維持 opacity: 0，徹底杜絕開關時閃現滑過；
+ * 嚴禁使用 display:none 或 visibility:hidden，確保 JS 可正常讀寫 DOM */
 body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) .gm-style-iw-a,
 body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) .gm-style-iw-t,
 body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) .gm-style-iw,
 body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) .gm-style-iw-c,
 body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) .gm-style-iw-tc,
 body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) #map-infowindow-container,
+body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) #featurecardPanel,
+body.mygmap-mobile-mode:not(.mygmap-pin-editing):not(.mygmap-addtomap-visible) [id*="featurecard"],
+body.mygmap-mobile-mode.mygmap-viewer-mode #featurecardPanel,
+body.mygmap-mobile-mode.mygmap-viewer-mode [id*="featurecard"],
 body.mygmap-mobile-mode.mygmap-pin-view-hidden .gm-style-iw-a,
 body.mygmap-mobile-mode.mygmap-pin-view-hidden .gm-style-iw-t,
 body.mygmap-mobile-mode.mygmap-pin-view-hidden .gm-style-iw,
@@ -534,6 +558,17 @@ body.mygmap-mobile-mode.mygmap-pin-view-hidden .gm-style-iw-tc,
 body.mygmap-mobile-mode.mygmap-pin-view-hidden #map-infowindow-container,
 body.mygmap-mobile-mode.mygmap-pin-view-hidden #featurecardPanel {
     opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+/* Phase 19：閱讀模式停用 #featurecardPanel 自身與子節點的滑出/淡出轉場動畫與陰影，杜絕按 X 關閉時殘影滑過 */
+body.mygmap-mobile-mode.mygmap-viewer-mode #featurecardPanel,
+body.mygmap-mobile-mode.mygmap-viewer-mode #featurecardPanel *,
+body.mygmap-mobile-mode.mygmap-viewer-mode [id*="featurecard"],
+body.mygmap-mobile-mode.mygmap-viewer-mode [id*="featurecard"] * {
+    transition: none !important;
+    animation: none !important;
+    box-shadow: none !important;
     pointer-events: none !important;
 }
 
@@ -674,5 +709,79 @@ body.mygmap-mobile-mode .modal-dialog {
     max-height: 80vh !important;
     overflow-y: auto !important;
     box-sizing: border-box !important;
+}
+
+/* ----------------------------------------------------------------------------
+ * 6. Phase 19：統一「🔒 閱讀模式 (/viewer)」配色配置與「✏️ 編輯模式 (/edit)」看齊
+ *    將 Google Viewer 舊版紅底標頭與紅色勾選框統一改為 Google 藍 (#1A73E8)
+ *    ＋ 俐落白底 (#FFFFFF) / 深岩灰文字 (#1E293B) / 淺灰分隔線 (#E2E8F0)
+ *    嚴格限定於 body.mygmap-mobile-mode.mygmap-viewer-mode 下以維持 CSS Bypass 逃生門
+ * ---------------------------------------------------------------------------- */
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="layer-panel"],
+body.mygmap-mobile-mode.mygmap-viewer-mode #legendPanel {
+    background-color: #FFFFFF !important;
+    color: #1E293B !important;
+    border-right: 1px solid #E2E8F0 !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-theme="header"] {
+    background-color: #1A73E8 !important;
+    color: #FFFFFF !important;
+    border-bottom: 1px solid #1557B0 !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-theme="header"] *:not(input):not(textarea) {
+    color: #FFFFFF !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-theme="accent"] {
+    background-color: #1A73E8 !important;
+    border-color: #1A73E8 !important;
+    filter: none !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-theme="accent-border"] {
+    border-color: #1A73E8 !important;
+}
+
+/* Phase 19 補丁：Google /viewer 圖層勾選框採 CSS Sprite / 偽元素繪製紅色方塊時，以精準色相旋轉轉為 Google 藍並維持白勾與灰框 */
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-theme="accent-sprite"] {
+    filter: hue-rotate(210deg) saturate(1.25) !important;
+}
+
+/* Phase 19 補丁：閱讀模式隱藏頂部頭像標頭列與「瀏覽次數／上次發佈時間／☆／分享／編輯」區塊，
+ * 讓抽屜直接從清爽白底圖層清單開始（切回原始桌面排版時自動恢復顯示） */
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-hidden="true"] {
+    display: none !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-content="true"] {
+    top: 0 !important;
+    margin-top: 0 !important;
+    padding-top: 8px !important;
+    max-height: none !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="layer-panel"] a,
+body.mygmap-mobile-mode.mygmap-viewer-mode #legendPanel a,
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="layer-panel"] [role="button"][aria-label*="分享"],
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="layer-panel"] [role="button"][aria-label*="Share"],
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="layer-panel"] [role="button"][aria-label*="編輯"],
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="layer-panel"] [role="button"][aria-label*="Edit"],
+body.mygmap-mobile-mode.mygmap-viewer-mode #legendPanel [role="button"][aria-label*="分享"],
+body.mygmap-mobile-mode.mygmap-viewer-mode #legendPanel [role="button"][aria-label*="Share"],
+body.mygmap-mobile-mode.mygmap-viewer-mode #legendPanel [role="button"][aria-label*="編輯"],
+body.mygmap-mobile-mode.mygmap-viewer-mode #legendPanel [role="button"][aria-label*="Edit"] {
+    color: #1A73E8 !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-theme="header"] a,
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-viewer-theme="header"] [role="button"] {
+    color: #FFFFFF !important;
+}
+
+body.mygmap-mobile-mode.mygmap-viewer-mode [data-mygmap-role="layer-panel"] hr,
+body.mygmap-mobile-mode.mygmap-viewer-mode #legendPanel hr {
+    border-color: #E2E8F0 !important;
 }
 
